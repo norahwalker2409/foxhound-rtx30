@@ -303,32 +303,57 @@ pub(crate) fn barrier_test() -> u8 {
     })
 }
 
-/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>`: the barrier-clean mode
-/// ([`crate::draw::barrier_clean`]) off and on in turn, every change said in
-/// the log, to compare both in one run at one place; `None` without it.
-pub(crate) fn barrier_clean_cycle() -> Option<bool> {
-    static CYCLE: std::sync::OnceLock<Option<(std::time::Instant, u64)>> = std::sync::OnceLock::new();
-    let (start, seconds) = CYCLE
-        .get_or_init(|| {
-            std::env::var("VICTORY_BARRIER_CLEAN_CYCLE")
-                .ok()
-                .and_then(|v| v.trim().parse::<u64>().ok())
-                .filter(|&s| s > 0)
-                .map(|s| (std::time::Instant::now(), s))
+/// A switch off and on in turn, `seconds` each, to compare both in one run
+/// at one place; every change said in the log after the title's waits
+/// counted before it.
+struct Cycle {
+    start: std::time::Instant,
+    seconds: u64,
+    said: std::sync::atomic::AtomicU8,
+}
+
+impl Cycle {
+    /// From the variable `name` (`<seconds>`); `None` without it.
+    fn from_env(name: &str) -> Option<Cycle> {
+        let seconds = std::env::var(name).ok()?.trim().parse::<u64>().ok().filter(|&s| s > 0)?;
+        Some(Cycle {
+            start: std::time::Instant::now(),
+            seconds,
+            said: std::sync::atomic::AtomicU8::new(u8::MAX),
         })
-        .as_ref()?;
-    let on = (start.elapsed().as_secs() / seconds) % 2 == 1;
-    static SAID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
-    if SAID.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
-        say_title_waits();
-        tracing::info!(on, "barrier clean now (VICTORY_BARRIER_CLEAN_CYCLE)");
     }
-    Some(on)
+
+    /// Whether the switch is on now; `what` begins the line said on a change.
+    fn now(&self, what: &str) -> bool {
+        let on = (self.start.elapsed().as_secs() / self.seconds) % 2 == 1;
+        if self.said.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
+            say_title_waits();
+            tracing::info!(on, "{what}");
+        }
+        on
+    }
+}
+
+/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>`: the barrier-clean mode
+/// ([`crate::draw::barrier_clean`]) off and on in turn; `None` without it.
+pub(crate) fn barrier_clean_cycle() -> Option<bool> {
+    static CYCLE: std::sync::OnceLock<Option<Cycle>> = std::sync::OnceLock::new();
+    let cycle = CYCLE.get_or_init(|| Cycle::from_env("VICTORY_BARRIER_CLEAN_CYCLE"));
+    Some(cycle.as_ref()?.now("barrier clean now (VICTORY_BARRIER_CLEAN_CYCLE)"))
+}
+
+/// `VICTORY_BARRIER_CONTENT_CYCLE=<seconds>`: the barrier-content mode
+/// ([`crate::draw::barrier_content`]) off and on in turn; `None` without it.
+pub(crate) fn barrier_content_cycle() -> Option<bool> {
+    static CYCLE: std::sync::OnceLock<Option<Cycle>> = std::sync::OnceLock::new();
+    let cycle = CYCLE.get_or_init(|| Cycle::from_env("VICTORY_BARRIER_CONTENT_CYCLE"));
+    Some(cycle.as_ref()?.now("barrier content now (VICTORY_BARRIER_CONTENT_CYCLE)"))
 }
 
 /// The title's waits for shader writes (barriers, pipeline syncs) met since
-/// the last line, and of them those a wait was recorded for.
-static TITLE_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+/// the last line, of them those a wait was recorded for, and those left out
+/// for the barriers' content.
+static TITLE_WAITS: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
 
 /// When the title's waits were last said, in ms after [`title_wait`] first ran.
 static TITLE_WAITS_SAID_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -339,27 +364,36 @@ fn title_waits_clock() -> u64 {
 }
 
 /// A barrier or pipeline sync of the title was met; `recorded`: whether a
-/// wait was recorded on the card for it. Said every 10 s.
-pub(crate) fn title_wait(recorded: bool) {
+/// wait was recorded on the card for it; `by_content`: left out for what the
+/// barriers order (`VICTORY_BARRIER_CONTENT`). Said every 10 s.
+pub(crate) fn title_wait(recorded: bool, by_content: bool) {
     use std::sync::atomic::Ordering::Relaxed;
     TITLE_WAITS[0].fetch_add(1, Relaxed);
     if recorded {
         TITLE_WAITS[1].fetch_add(1, Relaxed);
     }
+    if by_content {
+        TITLE_WAITS[2].fetch_add(1, Relaxed);
+    }
     let now = title_waits_clock();
     let said = TITLE_WAITS_SAID_MS.load(Relaxed);
     if now >= said + 10_000 && TITLE_WAITS_SAID_MS.compare_exchange(said, now, Relaxed, Relaxed).is_ok() {
-        say_title_waits();
+        say_title_waits_since(said, now);
     }
 }
 
 /// The counts of [`title_wait`] since they were last said, to the log.
 fn say_title_waits() {
-    use std::sync::atomic::Ordering::Relaxed;
     let now = title_waits_clock();
-    let since = TITLE_WAITS_SAID_MS.swap(now, Relaxed);
+    let since = TITLE_WAITS_SAID_MS.swap(now, std::sync::atomic::Ordering::Relaxed);
+    say_title_waits_since(since, now);
+}
+
+fn say_title_waits_since(since: u64, now: u64) {
+    use std::sync::atomic::Ordering::Relaxed;
     let met = TITLE_WAITS[0].swap(0, Relaxed);
     let recorded = TITLE_WAITS[1].swap(0, Relaxed);
+    let by_content = TITLE_WAITS[2].swap(0, Relaxed);
     if met == 0 {
         return;
     }
@@ -367,9 +401,56 @@ fn say_title_waits() {
         seconds = format_args!("{:.1}", now.saturating_sub(since) as f64 / 1000.0),
         met,
         recorded,
-        left_out = met - recorded,
-        "the title's waits for shader writes (barriers, pipeline syncs): met, waited for on the card, left out as nothing was written since the list's last wait (VICTORY_BARRIER_CLEAN)"
+        left_out = met.saturating_sub(recorded),
+        by_content,
+        "the title's waits for shader writes (barriers, pipeline syncs): met, waited for on the card, left out (VICTORY_BARRIER_CLEAN: nothing written since the list's last wait; by_content, VICTORY_BARRIER_CONTENT: barriers that order no shader writes)"
     );
+}
+
+/// The title's enhanced barriers by shape (kind, sync before and after,
+/// access before and after, texture layouts before and after) with how many
+/// were met and whether the shape orders shader writes
+/// ([`crate::list::barriers_order_writes`]); the time they were last said.
+#[allow(clippy::type_complexity)]
+static SHAPES: Mutex<Option<(HashMap<[u32; 7], (u64, bool)>, u64)>> = Mutex::new(None);
+
+/// One of the title's enhanced barriers was read (as the title called):
+/// counted by shape, the shapes said every 30 s, most met first, to check
+/// the layout the barriers are read with and what they order.
+pub(crate) fn barrier_shape(shape: [u32; 7], orders: bool) {
+    let mut shapes = SHAPES.lock().unwrap_or_else(|e| e.into_inner());
+    let now = title_waits_clock();
+    let (map, said) = shapes.get_or_insert_with(|| (HashMap::new(), now));
+    map.entry(shape).or_insert((0, orders)).0 += 1;
+    if now < *said + 30_000 {
+        return;
+    }
+    *said = now;
+    let mut all: Vec<([u32; 7], (u64, bool))> = map.drain().collect();
+    drop(shapes);
+    all.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+    let total: u64 = all.iter().map(|(_, (n, _))| n).sum();
+    let plain: u64 = all.iter().filter(|(_, (_, o))| !o).map(|(_, (n, _))| n).sum();
+    tracing::info!(
+        total,
+        plain,
+        shapes = all.len(),
+        "the title's enhanced barriers of the last 30 s: all, of them ordering no shader writes (VICTORY_BARRIER_CONTENT), and their shapes"
+    );
+    for (s, (n, orders)) in all.iter().take(40) {
+        tracing::info!(
+            n,
+            orders,
+            kind = s[0],
+            sync_before = format_args!("{:#x}", s[1]),
+            sync_after = format_args!("{:#x}", s[2]),
+            access_before = format_args!("{:#x}", s[3]),
+            access_after = format_args!("{:#x}", s[4]),
+            layout_before = format_args!("{:#x}", s[5]),
+            layout_after = format_args!("{:#x}", s[6]),
+            "  a barrier shape (kind 0 global, 1 texture, 2 buffer)"
+        );
+    }
 }
 
 /// Per range compared after a submission (start, length): times, and the

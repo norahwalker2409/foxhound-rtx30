@@ -5277,6 +5277,18 @@ impl State {
         true
     }
 
+    /// [`State::wait_needed`] for title barriers that `orders_writes`
+    /// ([`crate::list::barriers_order_writes`]), and whether a wait was left
+    /// out for their content: with [`barrier_content`] barriers that order
+    /// only what the layer orders by itself record none, and what is still
+    /// to wait for stays so for the next.
+    pub(crate) fn wait_needed_for(&mut self, orders_writes: bool) -> (bool, bool) {
+        if !orders_writes && barrier_content() {
+            return (false, true);
+        }
+        (self.wait_needed(), false)
+    }
+
     /// A buffer was copied to: what was clamped of it ahead is clamped anew.
     pub(crate) fn copied(&mut self) {
         self.window = None;
@@ -5672,6 +5684,25 @@ pub(crate) fn barrier_clean() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var("VICTORY_BARRIER_CLEAN").map_or(true, |v| v.trim() != "0");
         tracing::info!(on, "the title's barriers wait on the card only after writes through views (VICTORY_BARRIER_CLEAN=0: always)");
+        on
+    })
+}
+
+/// `VICTORY_BARRIER_CONTENT=1`: the title's enhanced barriers whose every
+/// barrier has only reads, render-target and depth writes or no access
+/// before and after record no wait on the card
+/// ([`crate::list::barriers_order_writes`], [`State::wait_needed_for`]).
+/// Off by default until measured. Diagnostics builds:
+/// `VICTORY_BARRIER_CONTENT_CYCLE=<seconds>` (`crate::copystat`).
+pub(crate) fn barrier_content() -> bool {
+    #[cfg(all(windows, feature = "diagnostics"))]
+    if let Some(on) = crate::copystat::barrier_content_cycle() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_BARRIER_CONTENT").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(on, "the title's barriers that order no shader writes wait on the card (VICTORY_BARRIER_CONTENT=1: not)");
         on
     })
 }

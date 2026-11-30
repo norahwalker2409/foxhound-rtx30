@@ -1681,7 +1681,7 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                     );
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
-                crate::copystat::title_wait(needed);
+                crate::copystat::title_wait(needed, false);
             }
             if needed {
                 // SAFETY: the same layout; no resource named.
@@ -2239,7 +2239,77 @@ extern "system" fn wait_value64(this: This, address: u64, comparison: u32, refer
 /// title texture (clears, copies) moves its host copy to the state it needs
 /// first, so only their ordering matters: one barrier on every shader
 /// write (the title's buffer barriers order compute passes).
-extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
+extern "system" fn barrier_groups(this: This, count: u32, groups: *const u8) {
+    barrier_groups_ordered(this, count, barriers_order_writes(count, groups));
+}
+
+/// Whether the title's enhanced barriers `(group count, groups)` may order
+/// shader writes the host has to wait for (`VICTORY_BARRIER_CONTENT`). Not
+/// when every barrier in them has, before and after, only reads (vertex,
+/// index, constant, shader resource, indirect argument, copy and resolve
+/// sources, depth), writes to render targets and depth, or no access, and no
+/// texture layout of unordered access: what those order, the layer orders by
+/// itself (it moves a title texture's host copy to the state each use needs,
+/// a transition that waits for the writes before it). Buffers are host
+/// copies no barrier of the host can name, so a buffer barrier with a write
+/// on either side orders writes; so does anything not understood.
+///
+/// The groups are read as the PC's `D3D12_BARRIER_GROUP` (type, count,
+/// pointer to 16-byte global, 64-byte texture or 40-byte buffer barriers),
+/// the console's taken to be the same; diagnostics builds log the shapes
+/// read (`crate::copystat::barrier_shapes`). They are the title's memory:
+/// read when it calls, not when the list is translated.
+pub(crate) fn barriers_order_writes(count: u32, groups: *const u8) -> bool {
+    const NO_ACCESS: u32 = 0x8000_0000;
+    const UNORDERED_LAYOUT: u32 = 3;
+    // Vertex buffer, constant buffer, index buffer, render target, depth
+    // write, depth read, shader resource, indirect argument, copy source,
+    // resolve source, acceleration structure read, shading rate source.
+    const PLAIN: u32 = 0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x40 | 0x80 | 0x200 | 0x800 | 0x2000 | 0x4000 | 0x1_0000;
+    let plain = |access: u32| access == NO_ACCESS || (access != 0 && access & !PLAIN == 0);
+    if groups.is_null() || count > 256 {
+        return true;
+    }
+    let mut orders = false;
+    for g in 0..count as usize {
+        // SAFETY: the title passes `count` groups of 16 bytes, read as it calls.
+        let (kind, n, items) = unsafe {
+            let at = groups.add(16 * g);
+            (
+                at.cast::<u32>().read_unaligned(),
+                at.add(4).cast::<u32>().read_unaligned(),
+                at.add(8).cast::<*const u8>().read_unaligned(),
+            )
+        };
+        if n == 0 {
+            continue;
+        }
+        let stride = match kind {
+            0 => 16,
+            1 => 64,
+            2 => 40,
+            _ => return true,
+        };
+        if items.is_null() || n > 4096 {
+            return true;
+        }
+        for i in 0..n as usize {
+            // SAFETY: `n` barriers of the group's kind, `stride` bytes each.
+            let word = |k: usize| unsafe { items.add(stride * i + 4 * k).cast::<u32>().read_unaligned() };
+            let (before, after) = (word(2), word(3));
+            let layouts = if kind == 1 { [word(4), word(5)] } else { [0, 0] };
+            let this_orders = !plain(before) || !plain(after) || layouts.contains(&UNORDERED_LAYOUT);
+            #[cfg(all(windows, feature = "diagnostics"))]
+            crate::copystat::barrier_shape([kind, word(0), word(1), before, after, layouts[0], layouts[1]], this_orders);
+            orders |= this_orders;
+        }
+    }
+    orders
+}
+
+/// [`barrier_groups`] with what [`barriers_order_writes`] found in the
+/// groups (the thin path reads them as the title calls).
+pub(super) fn barrier_groups_ordered(this: This, count: u32, orders_writes: bool) {
     // Diagnostics: counted, and left out under `VICTORY_BARRIER_TEST=groups`.
     #[cfg(all(windows, feature = "diagnostics"))]
     if count > 0 {
@@ -2253,15 +2323,19 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
         && let Some(list) = host_list(this)
     {
         use windows::Win32::Graphics::Direct3D12::D3D12_RESOURCE_BARRIER;
-        // Whether the card has anything to wait for (`VICTORY_BARRIER_CLEAN`):
-        // the title's states stay ours either way (`State::synced`).
+        // Whether the card has anything to wait for (`VICTORY_BARRIER_CLEAN`,
+        // `VICTORY_BARRIER_CONTENT`): the title's states stay ours either
+        // way (`State::synced`).
         let mut needed = true;
+        let mut by_content = false;
         with_state(this, |_, state| {
             state.synced();
-            needed = state.wait_needed();
+            (needed, by_content) = state.wait_needed_for(orders_writes);
         });
         #[cfg(feature = "diagnostics")]
-        crate::copystat::title_wait(needed);
+        crate::copystat::title_wait(needed, by_content);
+        #[cfg(not(feature = "diagnostics"))]
+        let _ = by_content;
         if needed {
             // SAFETY: the same layout; no resource named.
             let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
@@ -2270,7 +2344,7 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
         }
     }
     #[cfg(not(windows))]
-    let _ = (this, count);
+    let _ = (this, count, orders_writes);
 }
 
 /// The bottom-of-pipe value writes `(address, value, flush, flags)`, 32 and
@@ -2493,6 +2567,64 @@ static NEWER_THIN_FUNCTIONS: Table<160> = Table(thin::table(true));
 mod tests {
     use super::*;
     use crate::object::slot;
+
+    /// One group of `kind` (16 bytes: type, count, pointer) over `items`.
+    fn group(kind: u32, n: u32, items: &[u8]) -> [u8; 16] {
+        let mut g = [0u8; 16];
+        g[0..4].copy_from_slice(&kind.to_le_bytes());
+        g[4..8].copy_from_slice(&n.to_le_bytes());
+        g[8..16].copy_from_slice(&(items.as_ptr() as u64).to_le_bytes());
+        g
+    }
+
+    /// A barrier of `size` bytes whose first words are `words`.
+    fn barrier(size: usize, words: &[u32]) -> Vec<u8> {
+        let mut b = vec![0u8; size];
+        for (k, w) in words.iter().enumerate() {
+            b[4 * k..4 * k + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        b
+    }
+
+    #[test]
+    fn barriers_order_writes_by_their_accesses_and_layouts() {
+        const RT: u32 = 0x8;
+        const UAV: u32 = 0x10;
+        const SRV: u32 = 0x80;
+        const COPY_DEST: u32 = 0x400;
+        const NO_ACCESS: u32 = 0x8000_0000;
+        let orders = |kind: u32, items: &[u8], n: u32| {
+            let g = group(kind, n, items);
+            barriers_order_writes(1, g.as_ptr())
+        };
+        // Textures (64 bytes: syncs, accesses, layouts first): a render
+        // target sampled next orders nothing of ours; unordered access on
+        // either side, a copy's write, the common access (any) and a layout
+        // of unordered access do.
+        let texture = |before: u32, after: u32, layouts: [u32; 2]| {
+            barrier(64, &[0x40, 0x10, before, after, layouts[0], layouts[1]])
+        };
+        assert!(!orders(1, &texture(RT, SRV, [2, 6]), 1));
+        assert!(!orders(1, &texture(NO_ACCESS, RT, [0xffff_ffff, 2]), 1));
+        assert!(orders(1, &texture(UAV, SRV, [3, 6]), 1));
+        assert!(orders(1, &texture(SRV, UAV, [6, 3]), 1));
+        assert!(orders(1, &texture(COPY_DEST, SRV, [8, 6]), 1));
+        assert!(orders(1, &texture(0, SRV, [0, 6]), 1));
+        assert!(orders(1, &texture(SRV, SRV, [3, 3]), 1));
+        // Two textures, the second one written through views.
+        let two = [texture(RT, SRV, [2, 6]), texture(UAV, SRV, [3, 6])].concat();
+        assert!(orders(1, &two, 2));
+        // Buffers (40 bytes) and global barriers (16 bytes).
+        assert!(!orders(2, &barrier(40, &[0x80, 0x2, SRV, 0x1]), 1));
+        assert!(orders(2, &barrier(40, &[0x80, 0x2, UAV, SRV]), 1));
+        assert!(orders(0, &barrier(16, &[0x1, 0x1, 0, 0]), 1));
+        assert!(!orders(0, &barrier(16, &[0x40, 0x10, RT, SRV]), 1));
+        // Not understood: orders.
+        assert!(orders(7, &barrier(16, &[0, 0, SRV, SRV]), 1));
+        assert!(barriers_order_writes(1, std::ptr::null()));
+        // No group: nothing ordered.
+        assert!(!barriers_order_writes(0, [0u8; 16].as_ptr()));
+    }
 
     #[test]
     fn every_inline_command_falls_back_to_the_table() {
