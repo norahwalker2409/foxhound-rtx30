@@ -115,6 +115,15 @@ city, standing still):
 A draw that only reads through a view, followed by a dispatch that writes what
 it read, is not waited for in this mode (write after read).
 
+**Brake lights (fixed 2026-12-01).** With the mode on, car brake lights stayed
+dark the whole time; with `VICTORY_BARRIER_CLEAN=0` they lit. The mode counted
+shader writes only. The title's buffer copies, done on the card at their place
+in the list (`host/place.rs`), wait for what came before them but leave the
+wait after them to the title's next barrier, and the mode had left that one
+out: the draws read the copy's destination before the copy landed. Copies
+(buffer and texture), resolves and clears now count as writes
+(`State::copied`, `State::wrote`).
+
 ### What the title's barriers say (`VICTORY_BARRIER_CONTENT`, measured 2026-12-01)
 
 The groups read with the PC's `D3D12_BARRIER_GROUP` layout give plausible values

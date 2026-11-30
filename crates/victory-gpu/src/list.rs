@@ -1004,6 +1004,8 @@ extern "system" fn copy_resource(this: This, dst: This, src: This) {
         let Some(list) = host_list(this) else {
             return;
         };
+        // A write on the card the title's next barrier waits for.
+        with_state(this, |_, state| state.wrote());
         if let (Some(to), Some(from)) = (
             crate::resource::host_resource(dst),
             crate::resource::host_resource(src),
@@ -1094,6 +1096,8 @@ extern "system" fn copy_texture_region(
         use windows::Win32::Graphics::Direct3D12::{D3D12_BOX, D3D12_TEXTURE_COPY_LOCATION};
         use windows::core::Interface;
         const FOOTPRINT: u32 = 1;
+        // A write on the card the title's next barrier waits for.
+        with_state(this, |_, state| state.wrote());
         // SAFETY: the title passes both locations (null is tolerated).
         let (Some(list), Some(&dst), Some(&src)) =
             (host_list(this), unsafe { dst.as_ref() }, unsafe {
@@ -1372,6 +1376,9 @@ extern "system" fn resolve(
     src_sub: u32,
     format: u32,
 ) {
+    // A write on the card the title's next barrier waits for.
+    #[cfg(windows)]
+    with_state(this, |_, state| state.wrote());
     #[cfg(windows)]
     if let Some(list) = host_list(this)
         && let (Some(to), Some(from)) = (
@@ -1450,6 +1457,8 @@ extern "system" fn clear_rtv(
 ) {
     #[cfg(windows)]
     {
+        // A write on the card the title's next barrier waits for.
+        with_state(this, |_, state| state.wrote());
         let (Some(list), Some(record)) = (host_list(this), crate::descriptor::rtv_record(handle))
         else {
             return;
@@ -1501,6 +1510,8 @@ extern "system" fn clear_dsv(
     #[cfg(windows)]
     {
         use windows::Win32::Graphics::Direct3D12::D3D12_CLEAR_FLAGS;
+        // A write on the card the title's next barrier waits for.
+        with_state(this, |_, state| state.wrote());
         let (Some(list), Some(record)) = (host_list(this), crate::descriptor::dsv_record(handle))
         else {
             return;

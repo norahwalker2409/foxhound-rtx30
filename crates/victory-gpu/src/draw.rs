@@ -5289,10 +5289,22 @@ impl State {
         (self.wait_needed(), false)
     }
 
-    /// A buffer was copied to: what was clamped of it ahead is clamped anew.
+    /// A buffer was copied to: what was clamped of it ahead is clamped anew,
+    /// and the copy is a write the title's next barrier waits for
+    /// ([`State::wrote`]).
     pub(crate) fn copied(&mut self) {
         self.window = None;
         self.batch = None;
+        self.clean = false;
+    }
+
+    /// The list recorded a write on the card that is no shader's: a copy, a
+    /// resolve, a clear. The title's next barrier or pipeline sync waits for
+    /// it ([`State::wait_needed`]). Left out, brake lights stayed dark: the
+    /// title copies what its draws read and orders the copy with a barrier
+    /// (RTX 3060, 2026-12-01; lit again with `VICTORY_BARRIER_CLEAN=0`).
+    pub(crate) fn wrote(&mut self) {
+        self.clean = false;
     }
 
     /// The title waits for earlier work (a barrier or a pipeline sync).
@@ -5667,8 +5679,9 @@ impl State {
 
 /// On unless `VICTORY_BARRIER_CLEAN=0`: a barrier or pipeline sync of the
 /// title records no wait for shader writes on the card when its list
-/// recorded nothing that may write through views since its last such wait
-/// ([`State::wait_needed`]). The title's ~1,000 barrier groups a frame in the
+/// recorded nothing that writes on the card since its last such wait
+/// (shaders that may write through views, copies, resolves, clears:
+/// [`State::wait_needed`], [`State::wrote`]). The title's ~1,000 barrier groups a frame in the
 /// city each became a full wait on the card (an RTX 3060 drains the whole
 /// pipe for each), most of them between draws that write only their
 /// targets. On an RTX 3060 in the city it left out 16% of them, about 5-10%
@@ -6501,6 +6514,31 @@ mod record_hash_tests {
         // (One record of zeros is among the above.)
         let zeros: Vec<u64> = (2..100).map(|n| of(&vec![[0; 3]; n])).collect();
         assert!(zeros.iter().all(|h| seen.insert(*h)));
+    }
+}
+
+#[cfg(test)]
+mod wait_tests {
+    use super::State;
+
+    /// The clean mode (on by default) leaves a title barrier's wait out
+    /// only when nothing was written on the card since the last one: shader
+    /// writes, copies, resolves and clears all count.
+    #[test]
+    fn a_wait_follows_every_write_on_the_card() {
+        let mut s = State::default();
+        // A list's first barrier waits (nothing is known of before it).
+        assert!(s.wait_needed());
+        assert!(!s.wait_needed(), "nothing written since the last wait");
+        s.copied();
+        assert!(s.wait_needed(), "a buffer copy on the card");
+        s.wrote();
+        assert!(s.wait_needed(), "a texture copy, a resolve, a clear");
+        s.buffers_written();
+        assert!(s.wait_needed(), "a dispatch");
+        assert!(!s.wait_needed());
+        s.drew(None);
+        assert!(s.wait_needed(), "a draw whose programs are not known");
     }
 }
 
