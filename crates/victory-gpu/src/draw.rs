@@ -5270,7 +5270,12 @@ impl State {
     /// covers everything before it). A wait recorded leaves nothing to wait
     /// for after it.
     pub(crate) fn wait_needed(&mut self) -> bool {
-        if self.clean && barrier_clean() {
+        self.wait_needed_in(barrier_clean())
+    }
+
+    /// [`State::wait_needed`] with the clean mode on or off.
+    fn wait_needed_in(&mut self, clean_mode: bool) -> bool {
+        if self.clean && clean_mode {
             return false;
         }
         self.clean = true;
@@ -5677,17 +5682,18 @@ impl State {
     }
 }
 
-/// On unless `VICTORY_BARRIER_CLEAN=0`: a barrier or pipeline sync of the
+/// Off unless `VICTORY_BARRIER_CLEAN=1`: a barrier or pipeline sync of the
 /// title records no wait for shader writes on the card when its list
 /// recorded nothing that writes on the card since its last such wait
 /// (shaders that may write through views, copies, resolves, clears:
-/// [`State::wait_needed`], [`State::wrote`]). The title's ~1,000 barrier groups a frame in the
-/// city each became a full wait on the card (an RTX 3060 drains the whole
-/// pipe for each), most of them between draws that write only their
-/// targets. On an RTX 3060 in the city it left out 16% of them, about 5-10%
-/// more frames a second, and no picture faults were seen
-/// (`docs/rtx30-fork.md`). Diagnostics builds:
-/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>` (`crate::copystat`).
+/// [`State::wait_needed`], [`State::wrote`]). The title's ~1,000 barrier
+/// groups a frame in the city each become a full wait on the card. Counting
+/// shader writes alone it left out 16% of them (about 5-10% more frames a
+/// second on an RTX 3060) but also the waits after the title's copies, and
+/// car brake lights stayed dark; with copies, resolves and clears counted it
+/// leaves out about 9%, and the frame times did not change (A/B 2026-12-01,
+/// `docs/rtx30-fork.md`), so it is off. Diagnostics builds:
+/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>` (`crate::copystat`), `VICTORY_AB`.
 pub(crate) fn barrier_clean() -> bool {
     #[cfg(all(windows, feature = "diagnostics"))]
     if let Some(on) = crate::copystat::barrier_clean_cycle() {
@@ -5700,8 +5706,8 @@ pub(crate) fn barrier_clean() -> bool {
     }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_BARRIER_CLEAN").map_or(true, |v| v.trim() != "0");
-        tracing::info!(on, "the title's barriers wait on the card only after writes through views (VICTORY_BARRIER_CLEAN=0: always)");
+        let on = std::env::var("VICTORY_BARRIER_CLEAN").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(on, "the title's barriers wait on the card only after writes on it (VICTORY_BARRIER_CLEAN=1; off: always)");
         on
     })
 }
@@ -6533,17 +6539,20 @@ mod wait_tests {
     fn a_wait_follows_every_write_on_the_card() {
         let mut s = State::default();
         // A list's first barrier waits (nothing is known of before it).
-        assert!(s.wait_needed());
-        assert!(!s.wait_needed(), "nothing written since the last wait");
+        assert!(s.wait_needed_in(true));
+        assert!(!s.wait_needed_in(true), "nothing written since the last wait");
         s.copied();
-        assert!(s.wait_needed(), "a buffer copy on the card");
+        assert!(s.wait_needed_in(true), "a buffer copy on the card");
         s.wrote();
-        assert!(s.wait_needed(), "a texture copy, a resolve, a clear");
+        assert!(s.wait_needed_in(true), "a texture copy, a resolve, a clear");
         s.buffers_written();
-        assert!(s.wait_needed(), "a dispatch");
-        assert!(!s.wait_needed());
+        assert!(s.wait_needed_in(true), "a dispatch");
+        assert!(!s.wait_needed_in(true));
         s.drew(None);
-        assert!(s.wait_needed(), "a draw whose programs are not known");
+        assert!(s.wait_needed_in(true), "a draw whose programs are not known");
+        // With the mode off, every barrier waits.
+        assert!(s.wait_needed_in(false));
+        assert!(s.wait_needed_in(false));
     }
 }
 

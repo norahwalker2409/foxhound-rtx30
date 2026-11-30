@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.5")]
-[assembly: AssemblyFileVersion("0.8.2.5")]
+[assembly: AssemblyVersion("0.8.2.6")]
+[assembly: AssemblyFileVersion("0.8.2.6")]
 
 namespace Foxhound
 {
@@ -644,6 +644,7 @@ namespace Foxhound
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR",
             "VICTORY_DLSS_PRESET", "VICTORY_TITLE_AFFINITY", "VICTORY_PRIORITY_BOOST",
+            "VICTORY_JOIN_PARTS", "VICTORY_BARRIER_CLEAN", "VICTORY_BARRIER_CONTENT", "VICTORY_AB",
         };
 
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
@@ -679,6 +680,11 @@ namespace Foxhound
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string kv in Base) { int eq = kv.IndexOf('='); env[kv.Substring(0, eq)] = kv.Substring(eq + 1); }
+            // Where the card is the limit, every part of a frame goes to it as soon as it is ready: joined eight at a
+            // time (Base, for a processor that is the limit), the card waited for the next ones. RTX 3060 with a Core
+            // i5-13500 in the city, VICTORY_AB 20 s phases (2026-12-01): frames 8 % shorter on average, the median
+            // 10 % shorter, with one part at a time; the slowest tenth 4 % longer.
+            if (card.Light) env["VICTORY_JOIN_PARTS"] = "1";
             string res = s.Get("resolution", "1440");
             if (res == "1440") env["VICTORY_NATIVE_1440P"] = "1";
             string dlss = s.Get("dlss", "balanced");

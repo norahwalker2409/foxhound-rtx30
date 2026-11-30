@@ -124,6 +124,25 @@ out: the draws read the copy's destination before the copy landed. Copies
 (buffer and texture), resolves and clears now count as writes
 (`State::copied`, `State::wrote`).
 
+**Measured again with the fix, and turned off.** `VICTORY_AB=20,VICTORY_JOIN_PARTS,
+VICTORY_BARRIER_CLEAN` (diagnostics build, city, standing still, 29 phases of
+20 s): with copies counted the mode leaves out about 9% of the waits, and
+against the phases around it the median frame changed -0.4%, the mean +4.6%,
+the slowest tenth +10.3% (better in 7 of 14). No gain, so it is off by
+default now (`VICTORY_BARRIER_CLEAN=1` turns it on).
+
+## Parts of a frame joined (`VICTORY_JOIN_PARTS`)
+
+The card waited 8.8 ms a frame on average in play (busy 90%), 6.7 ms of it
+while the layer's sending thread worked: recording what goes up to copies
+(2.8 ms), waiting for the heaps' records (1.9 ms), handing lists to the queue
+(1.8 ms). The launcher's base set joins up to eight parts of a frame into one
+submission (measured on a processor-bound RTX 4070 SUPER). In the same A/B as
+above, eight against one: the median frame 9.8% longer (13.8% as the mean of
+the phases' changes), the mean frame 8.3% longer, the slowest tenth 4.4%
+shorter; one part at a time was faster in 13 of 14 phases. Launcher 0.8.2.6
+sets `VICTORY_JOIN_PARTS=1` on light cards (`Card.Light`).
+
 ### What the title's barriers say (`VICTORY_BARRIER_CONTENT`, measured 2026-12-01)
 
 The groups read with the PC's `D3D12_BARRIER_GROUP` layout give plausible values
