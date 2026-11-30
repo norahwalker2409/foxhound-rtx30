@@ -5270,7 +5270,7 @@ impl State {
     /// covers everything before it). A wait recorded leaves nothing to wait
     /// for after it.
     pub(crate) fn wait_needed(&mut self) -> bool {
-        if self.clean && crate::copystat::barrier_clean() {
+        if self.clean && barrier_clean() {
             return false;
         }
         self.clean = true;
@@ -5651,6 +5651,29 @@ impl State {
         }
         true
     }
+}
+
+/// On unless `VICTORY_BARRIER_CLEAN=0`: a barrier or pipeline sync of the
+/// title records no wait for shader writes on the card when its list
+/// recorded nothing that may write through views since its last such wait
+/// ([`State::wait_needed`]). The title's ~1,000 barrier groups a frame in the
+/// city each became a full wait on the card (an RTX 3060 drains the whole
+/// pipe for each), most of them between draws that write only their
+/// targets. On an RTX 3060 in the city it left out 16% of them, about 5-10%
+/// more frames a second, and no picture faults were seen
+/// (`docs/rtx30-fork.md`). Diagnostics builds:
+/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>` (`crate::copystat`).
+pub(crate) fn barrier_clean() -> bool {
+    #[cfg(all(windows, feature = "diagnostics"))]
+    if let Some(on) = crate::copystat::barrier_clean_cycle() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_BARRIER_CLEAN").map_or(true, |v| v.trim() != "0");
+        tracing::info!(on, "the title's barriers wait on the card only after writes through views (VICTORY_BARRIER_CLEAN=0: always)");
+        on
+    })
 }
 
 /// Before something is recorded into `list` for an indirect execution (a

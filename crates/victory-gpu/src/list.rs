@@ -1681,8 +1681,8 @@ extern "system" fn sync(this: This, flags: u32, control: u32, address: u64, size
                     );
                 }
                 crate::copystat::add(crate::copystat::C::WaitsForGroups, 1);
+                crate::copystat::title_wait(needed);
             }
-            crate::copystat::title_wait(needed);
             if needed {
                 // SAFETY: the same layout; no resource named.
                 let barrier = unsafe { std::mem::transmute::<Barrier, D3D12_RESOURCE_BARRIER>(UAV_BARRIER) };
@@ -2260,6 +2260,7 @@ extern "system" fn barrier_groups(this: This, count: u32, _groups: *const u8) {
             state.synced();
             needed = state.wait_needed();
         });
+        #[cfg(feature = "diagnostics")]
         crate::copystat::title_wait(needed);
         if needed {
             // SAFETY: the same layout; no resource named.

@@ -96,7 +96,8 @@ asked for.
 
 The title asks for 850-1,000 waits on earlier shader writes a frame (barrier groups
 and pipeline syncs); the layer turns each into a UAV barrier for the whole list.
-`VICTORY_BARRIER_CLEAN=1` leaves out a wait when nothing was recorded since the
+On by default since the measurement below (`VICTORY_BARRIER_CLEAN=0` turns it
+off), the layer leaves out a wait when nothing was recorded since the
 list's last one that writes through views (dispatches, draws whose programs store
 to buffers or images, upscaler steps). Measured with
 `VICTORY_BARRIER_CLEAN_CYCLE=20` (off and on in turns of 20 s, diagnostics build,

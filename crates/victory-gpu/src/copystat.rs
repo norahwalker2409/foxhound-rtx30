@@ -303,42 +303,27 @@ pub(crate) fn barrier_test() -> u8 {
     })
 }
 
-/// `VICTORY_BARRIER_CLEAN=1`: a barrier or pipeline sync of the title records
-/// no wait for shader writes on the card when its list recorded nothing that
-/// may write through views since its last such wait
-/// ([`crate::draw::State::wait_needed`]). The title's ~1,000 barrier groups a
-/// frame in the city each became a full wait on the card (an RTX 3060 drains
-/// the whole pipe for each), most of them between draws that write only
-/// their targets. Diagnostics builds: `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>`
-/// turns it off and on in turn, every change said in the log, to compare
-/// both in one run at one place.
-pub(crate) fn barrier_clean() -> bool {
-    #[cfg(feature = "diagnostics")]
-    {
-        static CYCLE: std::sync::OnceLock<Option<(std::time::Instant, u64)>> = std::sync::OnceLock::new();
-        let cycle = CYCLE.get_or_init(|| {
+/// `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>`: the barrier-clean mode
+/// ([`crate::draw::barrier_clean`]) off and on in turn, every change said in
+/// the log, to compare both in one run at one place; `None` without it.
+pub(crate) fn barrier_clean_cycle() -> Option<bool> {
+    static CYCLE: std::sync::OnceLock<Option<(std::time::Instant, u64)>> = std::sync::OnceLock::new();
+    let (start, seconds) = CYCLE
+        .get_or_init(|| {
             std::env::var("VICTORY_BARRIER_CLEAN_CYCLE")
                 .ok()
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .filter(|&s| s > 0)
                 .map(|s| (std::time::Instant::now(), s))
-        });
-        if let Some((start, seconds)) = cycle {
-            let on = (start.elapsed().as_secs() / seconds) % 2 == 1;
-            static SAID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
-            if SAID.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
-                say_title_waits();
-                tracing::info!(on, "barrier clean now (VICTORY_BARRIER_CLEAN_CYCLE)");
-            }
-            return on;
-        }
+        })
+        .as_ref()?;
+    let on = (start.elapsed().as_secs() / seconds) % 2 == 1;
+    static SAID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+    if SAID.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
+        say_title_waits();
+        tracing::info!(on, "barrier clean now (VICTORY_BARRIER_CLEAN_CYCLE)");
     }
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| {
-        let on = std::env::var("VICTORY_BARRIER_CLEAN").is_ok_and(|v| v.trim() == "1");
-        tracing::info!(on, "the title's barriers wait on the card only after writes through views (VICTORY_BARRIER_CLEAN=1)");
-        on
-    })
+    Some(on)
 }
 
 /// The title's waits for shader writes (barriers, pipeline syncs) met since
