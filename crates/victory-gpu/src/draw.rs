@@ -5693,6 +5693,11 @@ pub(crate) fn barrier_clean() -> bool {
     if let Some(on) = crate::copystat::barrier_clean_cycle() {
         return on;
     }
+    // (`VICTORY_AB` naming it: on and off with the other switches named there.)
+    #[cfg(all(windows, feature = "diagnostics"))]
+    if let Some(on) = crate::ab::pick("VICTORY_BARRIER_CLEAN") {
+        return on;
+    }
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
         let on = std::env::var("VICTORY_BARRIER_CLEAN").map_or(true, |v| v.trim() != "0");
