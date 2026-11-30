@@ -136,6 +136,9 @@ pub(crate) struct Translated {
     pub(crate) stores: bool,
     /// Whether it can store through raw addresses ([`stores_by_address`]).
     pub(crate) stores_by_address: bool,
+    /// Whether it can store to textures through views (image stores and
+    /// atomics, [`stores_images`]); true when its code is not known.
+    pub(crate) stores_images: bool,
     /// Whether it stores through a view it picks from the heap by an index,
     /// once asked (`crate::picked`).
     pub(crate) picks: std::sync::atomic::AtomicU8,
@@ -213,6 +216,7 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         _ => None,
     });
     let stores_by_address = programs.is_empty() || programs.iter().any(stores_by_address);
+    let stores_images = programs.is_empty() || programs.iter().any(stores_images);
     let used = programs
         .into_iter()
         .find(|p| {
@@ -231,7 +235,23 @@ fn translate(container: &[u8]) -> Result<Translated, String> {
         tables,
         stores,
         stores_by_address,
+        stores_images,
         picks: Default::default(),
+    })
+}
+
+/// Whether a console program can store to a texture through a view: an
+/// image store or atomic, or code that does not decode (`Translated::stores`
+/// leaves image stores out: they reach no buffer's host copy, but they are
+/// shader writes a later read must wait for all the same).
+#[cfg(windows)]
+fn stores_images(program: &victory_shader::NativeProgram) -> bool {
+    use victory_shader::gfx10::{Encoding, decode};
+    let Ok(code) = decode(&program.code) else {
+        return true;
+    };
+    code.iter().any(|i| {
+        matches!(i.encoding, Encoding::Mimg) && i.name().is_none_or(|n| n.contains("store") || n.contains("atomic"))
     })
 }
 

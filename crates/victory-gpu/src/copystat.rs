@@ -270,14 +270,121 @@ pub(crate) fn card_waited(us: u64, what: impl FnOnce() -> String) {
 /// command runs without its two such waits; its state changes stay), both
 /// bits for `both`. For timing only: without the waits a shader may read
 /// what another has not finished writing.
+///
+/// `VICTORY_BARRIER_CYCLE=<seconds>`: the four in turn (none, groups,
+/// indirect, both), each for that many seconds from the first barrier on,
+/// every change said in the log: the four compared in one run, at one place
+/// (on an RTX 3060 the frame rate swings with the place more than any of
+/// them is likely to change it, so two runs do not compare).
 pub(crate) fn barrier_test() -> u8 {
     static TEST: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    static CYCLE: std::sync::OnceLock<Option<(std::time::Instant, u64)>> = std::sync::OnceLock::new();
+    let cycle = CYCLE.get_or_init(|| {
+        std::env::var("VICTORY_BARRIER_CYCLE")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&s| s > 0)
+            .map(|s| (std::time::Instant::now(), s))
+    });
+    if let Some((start, seconds)) = cycle {
+        let test = ((start.elapsed().as_secs() / seconds) % 4) as u8;
+        static SAID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+        if SAID.swap(test, std::sync::atomic::Ordering::Relaxed) != test {
+            let name = ["none", "groups", "indirect", "both"][test as usize];
+            tracing::info!(test, name, "barrier experiment now (VICTORY_BARRIER_CYCLE)");
+        }
+        return test;
+    }
     *TEST.get_or_init(|| match std::env::var("VICTORY_BARRIER_TEST").as_deref() {
         Ok("groups") => 1,
         Ok("indirect") => 2,
         Ok("both") => 3,
         _ => 0,
     })
+}
+
+/// `VICTORY_BARRIER_CLEAN=1`: a barrier or pipeline sync of the title records
+/// no wait for shader writes on the card when its list recorded nothing that
+/// may write through views since its last such wait
+/// ([`crate::draw::State::wait_needed`]). The title's ~1,000 barrier groups a
+/// frame in the city each became a full wait on the card (an RTX 3060 drains
+/// the whole pipe for each), most of them between draws that write only
+/// their targets. Diagnostics builds: `VICTORY_BARRIER_CLEAN_CYCLE=<seconds>`
+/// turns it off and on in turn, every change said in the log, to compare
+/// both in one run at one place.
+pub(crate) fn barrier_clean() -> bool {
+    #[cfg(feature = "diagnostics")]
+    {
+        static CYCLE: std::sync::OnceLock<Option<(std::time::Instant, u64)>> = std::sync::OnceLock::new();
+        let cycle = CYCLE.get_or_init(|| {
+            std::env::var("VICTORY_BARRIER_CLEAN_CYCLE")
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .filter(|&s| s > 0)
+                .map(|s| (std::time::Instant::now(), s))
+        });
+        if let Some((start, seconds)) = cycle {
+            let on = (start.elapsed().as_secs() / seconds) % 2 == 1;
+            static SAID: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(u8::MAX);
+            if SAID.swap(u8::from(on), std::sync::atomic::Ordering::Relaxed) != u8::from(on) {
+                say_title_waits();
+                tracing::info!(on, "barrier clean now (VICTORY_BARRIER_CLEAN_CYCLE)");
+            }
+            return on;
+        }
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let on = std::env::var("VICTORY_BARRIER_CLEAN").is_ok_and(|v| v.trim() == "1");
+        tracing::info!(on, "the title's barriers wait on the card only after writes through views (VICTORY_BARRIER_CLEAN=1)");
+        on
+    })
+}
+
+/// The title's waits for shader writes (barriers, pipeline syncs) met since
+/// the last line, and of them those a wait was recorded for.
+static TITLE_WAITS: [std::sync::atomic::AtomicU64; 2] = [const { std::sync::atomic::AtomicU64::new(0) }; 2];
+
+/// When the title's waits were last said, in ms after [`title_wait`] first ran.
+static TITLE_WAITS_SAID_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+fn title_waits_clock() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
+}
+
+/// A barrier or pipeline sync of the title was met; `recorded`: whether a
+/// wait was recorded on the card for it. Said every 10 s.
+pub(crate) fn title_wait(recorded: bool) {
+    use std::sync::atomic::Ordering::Relaxed;
+    TITLE_WAITS[0].fetch_add(1, Relaxed);
+    if recorded {
+        TITLE_WAITS[1].fetch_add(1, Relaxed);
+    }
+    let now = title_waits_clock();
+    let said = TITLE_WAITS_SAID_MS.load(Relaxed);
+    if now >= said + 10_000 && TITLE_WAITS_SAID_MS.compare_exchange(said, now, Relaxed, Relaxed).is_ok() {
+        say_title_waits();
+    }
+}
+
+/// The counts of [`title_wait`] since they were last said, to the log.
+fn say_title_waits() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let now = title_waits_clock();
+    let since = TITLE_WAITS_SAID_MS.swap(now, Relaxed);
+    let met = TITLE_WAITS[0].swap(0, Relaxed);
+    let recorded = TITLE_WAITS[1].swap(0, Relaxed);
+    if met == 0 {
+        return;
+    }
+    tracing::info!(
+        seconds = format_args!("{:.1}", now.saturating_sub(since) as f64 / 1000.0),
+        met,
+        recorded,
+        left_out = met - recorded,
+        "the title's waits for shader writes (barriers, pipeline syncs): met, waited for on the card, left out as nothing was written since the list's last wait (VICTORY_BARRIER_CLEAN)"
+    );
 }
 
 /// Per range compared after a submission (start, length): times, and the

@@ -546,6 +546,13 @@ pub(crate) struct State {
     /// The records clamped in a batch, if later executions may still read
     /// them ([`batches`]).
     batch: Option<Batch>,
+    /// Whether nothing that may write through views (a dispatch, a draw whose
+    /// shaders can store to buffers or textures, a draw of no known pipeline)
+    /// was recorded since the last wait for shader writes this list recorded:
+    /// the title's next barrier has nothing more to wait for then
+    /// ([`State::wait_needed`], `VICTORY_BARRIER_CLEAN`). False at a list's
+    /// start and after a cut.
+    clean: bool,
     /// The user data bound last, of the last stage that has some (for the
     /// report of a removed device, `crate::host::indirects`).
     #[cfg(feature = "diagnostics")]
@@ -1415,6 +1422,7 @@ impl State {
         self.depth_state = 0;
         self.targets_synced = false;
         self.last_depth_state = 0;
+        self.clean = false;
         self.topology = 0;
         self.topology_set = false;
         self.target_handles.clear();
@@ -1713,6 +1721,8 @@ impl State {
     /// descriptors as they are now, not as they were when the title set
     /// the targets (a descriptor rewritten in between names another view).
     pub(crate) fn replay(&mut self, list: &HostList) {
+        // A new host list: its first wait is recorded.
+        self.clean = false;
         self.host_pipeline = 0;
         self.host_roots = [0; 2];
         self.host_heaps = [0; 2];
@@ -5230,6 +5240,7 @@ impl State {
     /// Shaders that can write buffers were recorded: arguments may be others
     /// from here on.
     fn buffers_written(&mut self) {
+        self.clean = false;
         match &mut self.batch {
             Some(batch) if batches() == 2 => batch.wrote = true,
             batch => *batch = None,
@@ -5242,6 +5253,28 @@ impl State {
         if p.is_none_or(|p| p.stages.iter().any(|stage| stage.translated().stores)) {
             self.batch = None;
         }
+        if p.is_none_or(|p| {
+            p.stages.iter().any(|stage| {
+                let t = stage.translated();
+                t.stores || t.stores_images
+            })
+        }) {
+            self.clean = false;
+        }
+    }
+
+    /// The title waits for earlier shader writes (a barrier, a pipeline
+    /// sync): whether the host list needs a wait of its own for it. With
+    /// `VICTORY_BARRIER_CLEAN` not if nothing that may write through views
+    /// was recorded since this list's last such wait (the wait before it
+    /// covers everything before it). A wait recorded leaves nothing to wait
+    /// for after it.
+    pub(crate) fn wait_needed(&mut self) -> bool {
+        if self.clean && crate::copystat::barrier_clean() {
+            return false;
+        }
+        self.clean = true;
+        true
     }
 
     /// A buffer was copied to: what was clamped of it ahead is clamped anew.
