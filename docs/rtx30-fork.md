@@ -74,8 +74,49 @@ instead: Layer build "Diagnostics", frame generation off, and in Further switche
 Each list then runs and is timed on its own (the game is much slower), and every
 frame-rate line is followed by the card's time per pipeline.
 
+## Where the card's time goes (city, timing run, 2026-12-01)
+
+About 62 ms a frame in timing blocks of 2,000 draws or more (the timing itself
+adds to it). By kind: indirect executions 38.9 ms, dispatches 13.4, mesh dispatches
+5.6, alias copies 2.0, plain draws 1.5. The pipelines with a mesh program take the
+largest share: 18.7 ms in about 3,000 indirect executions a frame plus 2.4 ms of
+direct mesh dispatches, spread over many pipelines (the heaviest is 4.8%).
+
+The game's mesh programs all translate the same way: 8,765 cached mesh
+translations, every one a group of 128 threads that declares 128 vertices and 128
+primitives (lane n writes vertex n and primitive n). The output that reserves runs
+from under 4 KB to over 32 KB a group (26-56 scalars a vertex is common). That
+shape suits AMD's mesh hardware; NVIDIA prefers groups of 32 and keeps a group's
+output on chip, so large outputs leave fewer groups resident. The translator also
+declares the maxima as the counts and culls the unused primitives
+(`mesh_prologue`), so the card handles 128 primitives a group whatever the program
+asked for.
+
+## Barrier waits (`VICTORY_BARRIER_CLEAN`)
+
+The title asks for 850-1,000 waits on earlier shader writes a frame (barrier groups
+and pipeline syncs); the layer turns each into a UAV barrier for the whole list.
+`VICTORY_BARRIER_CLEAN=1` leaves out a wait when nothing was recorded since the
+list's last one that writes through views (dispatches, draws whose programs store
+to buffers or images, upscaler steps). Measured with
+`VICTORY_BARRIER_CLEAN_CYCLE=20` (off and on in turns of 20 s, diagnostics build,
+city, standing still):
+
+- 16% of the waits were left out (about 15,000 of 100,000 every 10 s).
+- Each "on" turn against the two "off" turns around it: frame rate +4%, -7%,
+  -5%, +11%, +16%, +21% (one more turn left out: the scene changed under it).
+  Better in 5 of 7 turns; the draws a frame moved too much to call it closer
+  than "about +5-10%".
+- The picture in the "on" turns still has to be checked by eye. Leaving every
+  wait out (`VICTORY_BARRIER_CYCLE`) washed it out to white now and then: the
+  exposure pass read unfinished data.
+
+A draw that only reads through a view, followed by a dispatch that writes what
+it read, is not waited for in this mode (write after read).
+
 ## Next
 
-The heaviest pipelines of a city frame on this card, then their translation.
-A change to the translator re-translates every shader and makes the driver compile
-every pipeline again (about 40 minutes on this PC, once per change).
+The mesh programs: the program's own counts instead of the maxima, and outputs
+the pixel program never reads left out. A change to the translator re-translates
+every shader and makes the driver compile every pipeline again (about 40 minutes
+on this PC, once per change).
