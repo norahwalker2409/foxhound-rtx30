@@ -190,9 +190,10 @@ const SHADER_VISIBLE: u32 = 1;
 static SHADER_HEAPS: std::sync::RwLock<Vec<(u64, u64, usize)>> = std::sync::RwLock::new(Vec::new());
 
 /// Diagnostics: where in the title's big view heaps slots hold a view of ours: per heap its
-/// slots, how many hold one, how many of those by each 65,536 slots, and how many lie at or
-/// past `shown`, the number of the title's slots a host heap of 1,000,000 shows (NVIDIA:
-/// 737,855 with the dynamic slots taken off). A view up there is one no shader of ours can
+/// slots, how many hold one, how many of those by each 65,536 slots (and the lowest and
+/// highest offset of one in each), and how many lie at or past `shown`, the number of the
+/// title's slots the host heap shows (NVIDIA: 606,783 with the dynamic slots taken off), by
+/// kind. A view up there is one no shader of ours can
 /// reach: it reads other slots' tables or the null slot. (The title's phone interface target
 /// was drawn and shown at a low slot, yet nothing sampled it: capture opt13, 2026-11-29.)
 #[cfg(all(windows, feature = "diagnostics"))]
@@ -207,7 +208,12 @@ pub(crate) fn slots_in_use(shown: u32) -> Vec<String> {
             continue;
         }
         let mut buckets = vec![0u32; slots.div_ceil(BUCKET)];
+        // Of each 65,536 slots, the lowest and highest offset that holds a view.
+        let mut spans = vec![(u32::MAX, 0u32); slots.div_ceil(BUCKET)];
         let (mut held, mut past, mut highest) = (0u32, 0u32, 0usize);
+        // Of the views past `shown`: textures, buffer views, unordered views,
+        // constant buffers, others (or gone).
+        let mut kinds = [0u32; 5];
         let mut piece = vec![0u8; BUCKET * step];
         for (b, bucket) in buckets.iter_mut().enumerate() {
             let first = b * BUCKET;
@@ -221,14 +227,34 @@ pub(crate) fn slots_in_use(shown: u32) -> Vec<String> {
                     *bucket += 1;
                     held += 1;
                     highest = first + i;
+                    spans[b].0 = spans[b].0.min(i as u32);
+                    spans[b].1 = spans[b].1.max(i as u32);
                     if first + i >= shown as usize {
                         past += 1;
+                        let kind = match view(start + ((first + i) * step) as u64) {
+                            Some(v) if host::is_texture_view(&v) => 0,
+                            Some(View::Shader(..) | View::Placed(false, ..)) => 1,
+                            Some(View::Unordered(..) | View::Placed(true, ..)) => 2,
+                            Some(View::Constant(..)) => 3,
+                            _ => 4,
+                        };
+                        kinds[kind] += 1;
                     }
                 }
             }
         }
+        let spans: Vec<String> = spans
+            .iter()
+            .map(|&(lo, hi)| if lo == u32::MAX { "-".to_owned() } else { format!("{lo}-{hi}") })
+            .collect();
         lines.push(format!(
-            "the title's view heap at {start:#x}: {slots} slots, {held} hold a view (the highest {highest}), {past} of them at or past slot {shown}; by 65,536 slots: {buckets:?}"
+            "the title's view heap at {start:#x}: {slots} slots, {held} hold a view (the highest {highest}), {past} of them at or past slot {shown} (textures {}, buffer views {}, unordered views {}, constant buffers {}, others {}); by 65,536 slots: {buckets:?}; offsets of views in each: [{}]",
+            kinds[0],
+            kinds[1],
+            kinds[2],
+            kinds[3],
+            kinds[4],
+            spans.join(", ")
         ));
     }
     lines

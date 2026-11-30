@@ -9487,7 +9487,10 @@ fn split_line(frames: f64) {
     {
         static LINES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if LINES.fetch_add(1, Ordering::Relaxed) % 3 == 2 {
-            for line in crate::descriptor::slots_in_use(737_855) {
+            // (The title's slots the biggest host view heap shows: 606,783 on
+            // NVIDIA with the dynamic slots of v0.8.2 taken off.)
+            let shown = crate::descriptor::with_view_heap(|h| h.count()).unwrap_or(737_855);
+            for line in crate::descriptor::slots_in_use(shown) {
                 tracing::info!("{line}");
             }
         }
