@@ -155,6 +155,21 @@ on beach terrain) suspects the same cap; AMD hosts make heaps of 2^21 views and
 do not have it. A fix needs the translator to send title indices past the
 host's slots through a table of slots the layer fills.
 
+Those census lines were from loading. In play (census every 25 s, 328 samples
+over 16 minutes, 2026-12-01) the heap holds 600,000-730,000 views, and
+260,000-446,000 of them (about 60%) lie past slot 606,783: buffer views
+165,000-290,000, constant buffers 63,000-99,000, unordered views 15,000-80,000,
+textures 24,000-57,000. Views fill each 65,536 slots from about offset 3,400 to
+65,437 (no formula folds them). Slots 131,072-327,679 never held a view in any
+sample; the rest of the heap is used throughout. Most of what lies up there is
+per-draw tables, which the layer copies into its dynamic slots per draw; what
+breaks is a shader picking such a view by an index it computes. A table of
+slots for all of them cannot fit: the title's used ranges (1,048,576 slots) and
+the dynamic slots (at least 262,144) are more than the host's 1,000,000. A fix
+needs slots handed out to the views that are read and taken back (with the
+card's fences), or the dynamic slots moved into the unused 196,608 slots so
+the title is shown up to about 800,000 (a part of the views, not all).
+
 ## Next
 
 The view heap remap above. The mesh programs: the program's own counts instead of the maxima, and outputs
