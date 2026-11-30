@@ -1957,7 +1957,17 @@ fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
         // Streamline's proxy of our swap chain after each upscaling, more of
         // them than Streamline waits for a present.)
         let hooked = present && asked.present_hook && !framegen;
-        for round in 0..if hooked { 120 } else { 3 } {
+        // `VICTORY_CHECK_ROUNDS=<n>` (more than 3): that many upscalings, each
+        // timed from its submission to the card's end of it; the first three
+        // (DLSS makes its resources there) are left out of the times. For
+        // comparing `VICTORY_DLSS_PRESET`s and modes on this card.
+        let rounds = std::env::var("VICTORY_CHECK_ROUNDS")
+            .ok()
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .filter(|&n| n > 3)
+            .unwrap_or(3);
+        let mut times: Vec<f64> = Vec::new();
+        for round in 0..if hooked { 120 } else { rounds } {
             if hooked && round > 0 {
                 host.present_planes(&base, 0, None, round);
             }
@@ -1971,7 +1981,11 @@ fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
             };
             let recorded = record(list.list.as_raw(), &textures, &camera, 1.0, id);
             list.close();
+            let began = std::time::Instant::now();
             host.execute_sync_internal(&list);
+            if round >= 3 {
+                times.push(began.elapsed().as_secs_f64() * 1000.0);
+            }
             // SAFETY: a plain query.
             let removed = unsafe { device.GetDeviceRemovedReason() };
             match (recorded, removed) {
@@ -1997,8 +2011,18 @@ fn check_run(output: [u32; 2], device: bool, present: bool) -> Vec<String> {
                 "DLSS ran 120 times on stand-in textures with a present after each; our swap chain is {}Streamline's proxy of it (VICTORY_STREAMLINE_PRESENT=1); the device is fine",
                 if PRESENT_HOOKED.load(Relaxed) { "" } else { "NOT " }
             )
-        } else {
+        } else if times.is_empty() {
             "DLSS ran three times on stand-in textures; the device is fine".into()
+        } else {
+            times.sort_by(f64::total_cmp);
+            format!(
+                "DLSS ran {rounds} times on stand-in textures; the device is fine; preset {}: {} timed runs (submitted and waited for), fastest {:.2} ms, median {:.2} ms, slowest {:.2} ms",
+                std::env::var("VICTORY_DLSS_PRESET").unwrap_or_else(|_| "default".into()),
+                times.len(),
+                times[0],
+                times[times.len() / 2],
+                times[times.len() - 1]
+            )
         });
     }
     if present && framegen {

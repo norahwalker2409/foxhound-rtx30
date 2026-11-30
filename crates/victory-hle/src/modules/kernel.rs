@@ -429,9 +429,21 @@ fn title_priority(asked: i32) -> i32 {
 pub extern "system" fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32 {
     static AS_SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let as_set = *AS_SET.get_or_init(|| std::env::var_os("VICTORY_TITLE_PRIORITIES").is_some_and(|v| v == "0"));
+    let asked = priority;
     let priority = if as_set { priority } else { title_priority(priority) };
     // SAFETY: the title passes a thread handle.
-    unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) }
+    let set = unsafe { windows_sys::Win32::System::Threading::SetThreadPriority(thread, priority) };
+    // The first ones in the log, beside where the title keeps its threads (`topology`).
+    #[cfg(windows)]
+    {
+        static CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 128 {
+            // SAFETY: the title's thread handle.
+            let id = unsafe { windows_sys::Win32::System::Threading::GetThreadId(thread) };
+            tracing::info!(thread = id, asked, priority, ok = set != 0, "the title sets a thread's priority");
+        }
+    }
+    set
 }
 
 pub(crate) fn module() -> HleModule {

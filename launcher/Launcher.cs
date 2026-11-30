@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.0")]
-[assembly: AssemblyFileVersion("0.8.2.0")]
+[assembly: AssemblyVersion("0.8.2.5")]
+[assembly: AssemblyFileVersion("0.8.2.5")]
 
 namespace Foxhound
 {
@@ -340,6 +340,58 @@ namespace Foxhound
         }
     }
 
+    // Programs that use the graphics card beside the game. Where the card sets the frame rate (Card.Light) they take
+    // frames from it: one session on an RTX 3060 12 GB (2026-11-30) with Magpie's frame generation on the game's window
+    // and Premiere Pro open ran at 8 to 15 fps, the card busy 80 to 100 ms a frame. Only the process list is read.
+    static class SharedCard
+    {
+        // Process name (no .exe) and what to call it. The frame tools are not named when "Lossless Scaling" is chosen.
+        static readonly string[][] FrameTools = {
+            new string[] { "Magpie", "Magpie" },
+            new string[] { "LosslessScaling", "Lossless Scaling" },
+        };
+        static readonly string[][] Heavy = {
+            new string[] { "Adobe Premiere Pro", "Adobe Premiere Pro" },
+            new string[] { "AfterFX", "Adobe After Effects" },
+            new string[] { "Resolve", "DaVinci Resolve" },
+            new string[] { "blender", "Blender" },
+        };
+
+        static void Find(string[][] list, List<string> found)
+        {
+            foreach (string[] app in list)
+            {
+                Process[] running = null;
+                try { running = Process.GetProcessesByName(app[0]); }
+                catch (Exception) { }
+                if (running == null) continue;
+                if (running.Length > 0 && !found.Contains(app[1])) found.Add(app[1]);
+                foreach (Process p in running) p.Dispose();
+            }
+        }
+
+        // Null when none runs or the card is not a light one, else the warning's text.
+        public static string Warning(Store s, Card card)
+        {
+            if (!card.Light) return null;
+            List<string> tools = new List<string>(), heavy = new List<string>();
+            if (s.Get("framegen", "0") != "lossless") Find(FrameTools, tools);
+            Find(Heavy, heavy);
+            if (tools.Count + heavy.Count == 0) return null;
+            List<string> all = new List<string>(tools);
+            all.AddRange(heavy);
+            int n = all.Count;
+            StringBuilder text = new StringBuilder();
+            text.AppendFormat("{0} {1} running. On this graphics card ({2}) the card, not the processor, sets the game's frame rate, and {3} the card beside the game.",
+                string.Join(", ", all.ToArray()), n == 1 ? "is" : "are", card.Name, n == 1 ? "it uses" : "they use");
+            if (tools.Count > 0)
+                text.Append(" A scaler or frame generator works on the game's window every frame while it is on; for generated frames on this card choose \"AMD FSR 3, 2x\" under Frame Generation instead, once the game holds 30 fps without it.");
+            text.Append("\n\nMeasured: one session on an RTX 3060 with Magpie's frame generation on the game and Premiere Pro open ran at 8 to 15 fps, the card busy 80 to 100 ms a frame.");
+            text.AppendFormat("\n\nClose {0} for the best frame rate.\n\nPlay anyway?", n == 1 ? "it" : "them");
+            return text.ToString();
+        }
+    }
+
     // The graphics card a run uses, by the layer's rule: the first hardware adapter whose name holds
     // VICTORY_ADAPTER (a further switch or the environment), else the one with the most memory of its own.
     // The choice is DXGI's: the registry's figure for an integrated GPU can be larger than a graphics
@@ -352,6 +404,48 @@ namespace Foxhound
         // DLSS Multi Frame Generation (3x, 4x): GeForce RTX 50 cards.
         public bool Rtx50 { get { return Nvidia && System.Text.RegularExpressions.Regex.IsMatch(Name, @"RTX\s*50\d\d"); } }
         public bool Amd { get { return Name.IndexOf("AMD", StringComparison.OrdinalIgnoreCase) >= 0 || Name.IndexOf("Radeon", StringComparison.OrdinalIgnoreCase) >= 0; } }
+
+        // 20, 30, 40, 50 for a GeForce RTX card of that series; 0: another card.
+        public int RtxSeries
+        {
+            get
+            {
+                if (!Nvidia) return 0;
+                Match m = Regex.Match(Name, @"RTX\s*(\d\d)\d\d");
+                return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+            }
+        }
+
+        // DLSS Frame Generation: GeForce RTX 40 and later. An RTX 20 or 30 card has DLSS Super Resolution only and a GTX
+        // card no DLSS, so VICTORY_FRAMEGEN on one only costs Streamline's set-up (true for cards not known by name).
+        public bool DlssFrameGen
+        {
+            get
+            {
+                if (!Nvidia) return true;
+                if (Name.IndexOf("GTX", StringComparison.OrdinalIgnoreCase) >= 0) return false;
+                return RtxSeries == 0 || RtxSeries >= 40;
+            }
+        }
+
+        // A card that, not the processor, sets the frame rate: by name, GeForce RTX 20, RTX 30 up to the 3070 Ti, the 50
+        // and 60 tiers of RTX 40 and RTX 50, and GTX cards. Measured on an RTX 3060 12 GB with a Core i5-13500
+        // (2026-11-30, Series S profile, the title's own upscaling): the card worked 40 to 100 ms a frame in the world, the
+        // preparing thread 17 to 46 ms; on the RTX 4070 SUPER the rules below were made on, the processor is the limit.
+        // Other cards (AMD, Intel, unknown names) are not judged.
+        public bool Light
+        {
+            get
+            {
+                if (!Nvidia) return false;
+                Match m = Regex.Match(Name, @"RTX\s*(\d\d)(\d)\d");
+                if (!m.Success) return Name.IndexOf("GTX", StringComparison.OrdinalIgnoreCase) >= 0;
+                int series = int.Parse(m.Groups[1].Value), tier = int.Parse(m.Groups[2].Value);
+                if (series <= 20) return true;
+                if (series == 30) return tier <= 7;
+                return tier <= 6;
+            }
+        }
 
         public static Card Detect()
         {
@@ -453,12 +547,21 @@ namespace Foxhound
                 new Opt("dlss", "DLSS", false, "balanced",
                     new string[] { "off", "dlaa", "quality", "balanced", "performance" },
                     new string[] { "Off (the title's own upscaling)", "DLAA (scene at full size)", "Quality (scene at 67%)", "Balanced (scene at 58%)", "Performance (scene at 50%)" },
-                    "NVIDIA RTX cards, both profiles (on Series S it takes the place of the title's own upscaling to 1080p). Needs the folder of NVIDIA's Streamline SDK (set above; NVIDIA's licence does not let it be shipped here). A smaller scene is less work for the card; where the processor is the limit it changes nothing."),
+                    "NVIDIA RTX cards, both profiles (on Series S it takes the place of the title's own upscaling to 1080p). Needs the folder of NVIDIA's Streamline SDK (set above; NVIDIA's licence does not let it be shipped here). A smaller scene is less work for the card; where the processor is the limit it changes nothing. " +
+                    "(Ultra Performance, a third of the output, was offered in 0.8.2.4: the layer runs it, but the game's picture broke up in play on an RTX 3060, 2026-11-30, so it is not offered.)"),
+                new Opt("dlss_model", "DLSS model", false, "auto",
+                    new string[] { "auto", "default", "k", "e" },
+                    new string[] { "Auto (K on RTX 20 and 30, NVIDIA's pick on later cards)", "NVIDIA's pick (preset M in Performance: the heaviest)", "Transformer K (sharp; about 1 ms lighter than M on an RTX 3060)", "CNN E (lightest; softer in motion)" },
+                    "The network DLSS upscales with (VICTORY_DLSS_PRESET), for every DLSS mode. Measured on an RTX 3060, 960 x 540 to 1920 x 1080, 300 runs each (2026-11-30): NVIDIA's pick in Performance mode is preset M, 2.6 ms a frame (median 3.1 to 3.7); K 1.5 ms (2.0); E 0.65 ms (1.1). RTX 20 and 30 cards lack the number formats the newest models are made for and pay most for them. Where the card is the limit, every ms counts; elsewhere the sharper model costs little."),
                 new Opt("framegen", "Frame Generation", false, "0",
-                    card.Rtx50 ? new string[] { "0", "1", "3", "4", "fsr", "lossless" } : new string[] { "0", "1", "fsr", "lossless" },
+                    card.Rtx50 ? new string[] { "0", "1", "3", "4", "fsr", "lossless" }
+                        : card.DlssFrameGen ? new string[] { "0", "1", "fsr", "lossless" }
+                        : new string[] { "0", "fsr", "lossless" },
                     card.Rtx50
                         ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
-                        : new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
+                        : card.DlssFrameGen ? new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
+                        // RTX 20 and 30: no DLSS Frame Generation on these cards.
+                        : new string[] { "Off", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x and 4x (RTX 50 only) are DLSS Multi Frame Generation, not tested here. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside victory.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
@@ -477,8 +580,8 @@ namespace Foxhound
                     "All detail loaded: every texture level is put on the card. On demand: levels are loaded as they are needed; less memory, but on a full card textures stay blurry or missing (Series S test at 6 GB, 2026-11-28). Auto: all detail on every card."),
                 new Opt("water", "Water", false, "light",
                     new string[] { "light", "nopatches" },
-                    new string[] { "With its light (dark patches can show)", "No dark patches (darker water, faster)" },
-                    "The water's see-through light is made tile by tile by two of the game's programs whose translation for NVIDIA cards leaves some tiles black: dark patches around boats, people and floating objects. Leaving them out removes every patch and about 15 ms of the card's work a frame in water scenes, and the water looks darker and bluer (no teal glow). A real fix of the translation would bring the light back without the patches."),
+                    new string[] { "With its light (as on the console)", "Without its light (darker water)" },
+                    "The water's see-through light is made tile by tile by two of the game's programs. Before v0.8.2 their translation for NVIDIA cards left tiles black (dark patches around boats, people and floating objects) and one of them never ended (8.5 ms of an RTX 4070 SUPER's work a frame); leaving both out saved about 15 ms then. v0.8.2 fixes both (a replay of a boat scene: 55.6 to 45.9 ms of that card a frame), and the light that is left costs about half a millisecond of that card. Without it the water looks darker and bluer (no teal glow)."),
                 new Opt("ambient", "Dark areas", false, "0.8",
                     new string[] { "0.6", "0.8", "1.0", "1.3", "1.6" },
                     new string[] { "Darker (0.6)", "As tested (0.8)", "Brighter (1.0)", "Bright (1.3)", "Brightest (1.6)" },
@@ -540,6 +643,7 @@ namespace Foxhound
             "VICTORY_FRAME_INTERVAL_MS", "VICTORY_RECORD", "VICTORY_LOG", "VICTORY_GAME_DIR", "VICTORY_LEVELS_ON_DEMAND", "VICTORY_RIPE_BLOCKS",
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR",
+            "VICTORY_DLSS_PRESET", "VICTORY_TITLE_AFFINITY", "VICTORY_PRIORITY_BOOST",
         };
 
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
@@ -578,13 +682,21 @@ namespace Foxhound
             string res = s.Get("resolution", "1440");
             if (res == "1440") env["VICTORY_NATIVE_1440P"] = "1";
             string dlss = s.Get("dlss", "balanced");
+            // (Ultra Performance, saved by 0.8.2.4, broke the game's picture: Performance in its place.)
+            if (dlss == "ultraperformance") dlss = "performance";
             if (dlss != "off" && DlssUsable(s, card))
             {
                 env["VICTORY_DLSS"] = "1";
                 env["VICTORY_DLSS_MODE"] = dlss;
                 env["VICTORY_STREAMLINE_DIR"] = StreamlineDir(s);
+                // The DLSS network: auto is K on RTX 20 and 30 (NVIDIA's pick, M in Performance, cost an RTX 3060
+                // 2.6 ms a frame against K's 1.5), NVIDIA's pick on later cards.
+                string model = s.Get("dlss_model", "auto");
+                if (model == "auto") model = card.RtxSeries >= 20 && card.RtxSeries < 40 ? "k" : "default";
+                if (model != "default") env["VICTORY_DLSS_PRESET"] = model;
                 string fg = s.Get("framegen", "0");
-                if (fg == "1" || fg == "3" || fg == "4")
+                // (An RTX 20 or 30 card cannot run it: a "1" kept from another card or an older launcher is left out.)
+                if ((fg == "1" || fg == "3" || fg == "4") && card.DlssFrameGen)
                 {
                     env["VICTORY_FRAMEGEN"] = "1";
                     // 3x and 4x: Multi Frame Generation, RTX 50 only (the layer asks no more than the card can).
@@ -718,11 +830,57 @@ namespace Foxhound
         }
 
         // 20, 30, 40, 50 for a GeForce RTX card of that series; 0: another card.
-        static int RtxSeries(Card card)
+        static int RtxSeries(Card card) { return card.RtxSeries; }
+
+        // NVIDIA's management library (nvml.dll, installed with the driver in System32): the PCI Express link the card
+        // can run at and what the board lets it. Read in the process, no tool started.
+        [DllImport("nvml.dll")] static extern int nvmlInit_v2();
+        [DllImport("nvml.dll")] static extern int nvmlShutdown();
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetCount_v2(out uint count);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
+        [DllImport("nvml.dll", CharSet = CharSet.Ansi)] static extern int nvmlDeviceGetName(IntPtr device, StringBuilder name, uint length);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetMaxPcieLinkGeneration(IntPtr device, out uint generation);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetGpuMaxPcieLinkGeneration(IntPtr device, out uint generation);
+        [DllImport("nvml.dll")] static extern int nvmlDeviceGetMaxPcieLinkWidth(IntPtr device, out uint width);
+
+        // A note when the NVIDIA card runs on a slower PCI Express link than it can (the board or a riser holds it back),
+        // null otherwise or when it cannot be read. The layer moves some 80 to 130 MB a frame between the PC's memory and
+        // the card, and the card reads what does not fit in its own memory over the same link.
+        static string PcieNote(Card card)
         {
-            if (!card.Nvidia) return 0;
-            System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(card.Name, @"RTX\s*(\d\d)\d\d");
-            return m.Success ? int.Parse(m.Groups[1].Value) : 0;
+            if (!card.Nvidia) return null;
+            bool started = false;
+            try
+            {
+                if (nvmlInit_v2() != 0) return null;
+                started = true;
+                uint count;
+                if (nvmlDeviceGetCount_v2(out count) != 0) return null;
+                for (uint i = 0; i < count && i < 16; i++)
+                {
+                    IntPtr device;
+                    if (nvmlDeviceGetHandleByIndex_v2(i, out device) != 0) continue;
+                    StringBuilder name = new StringBuilder(96);
+                    if (nvmlDeviceGetName(device, name, (uint)name.Capacity) != 0) continue;
+                    if (card.Name.IndexOf(name.ToString().Trim(), StringComparison.OrdinalIgnoreCase) < 0
+                        && name.ToString().IndexOf(card.Name.Trim(), StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    uint both, gpu, width;
+                    if (nvmlDeviceGetMaxPcieLinkGeneration(device, out both) != 0) return null;
+                    if (nvmlDeviceGetGpuMaxPcieLinkGeneration(device, out gpu) != 0) return null;
+                    if (nvmlDeviceGetMaxPcieLinkWidth(device, out width) != 0) width = 0;
+                    if (both == 0 || gpu <= both) return null;
+                    return string.Format(
+                        "The graphics card can use PCI Express {0}.0, but this PC lets it run at {1}.0{2} only: half the speed for what the game moves between the PC's memory and the card (80 to 130 MB a frame). " +
+                        "In the BIOS, set the graphics slot's PCIe speed to Auto or Gen{0}; a riser cable or the second x16 slot can also hold it back.",
+                        gpu, both, width > 0 ? " x" + width : "");
+                }
+                return null;
+            }
+            catch (Exception) { return null; }   // no nvml.dll, or one without these calls
+            finally
+            {
+                try { if (started) nvmlShutdown(); } catch (Exception) { }
+            }
         }
 
         // Windows' hardware-accelerated GPU scheduling, which DLSS Frame Generation needs: 1 on, 0 off, -1 not known.
@@ -757,7 +915,17 @@ namespace Foxhound
             // The console profile and the output: by the card's memory, then by the monitor (v0.8.2 tiers; measured on a
             // 12 GB card only, the others follow from memory use: the Series X profile takes about 11.6 GB at 1440p).
             string res = store.Get("resolution", "1440");
+            // A light card (Card.Light) is the limit itself: its work is cut first (the Series S profile, DLSS
+            // Performance and its lightest network), whatever its memory.
+            bool light = card.Light;
             if (card.Gb <= 0) notes.Add("No graphics card was found: the resolution is left as it is.");
+            else if (light)
+            {
+                res = "1080";
+                notes.Add(string.Format("{0}: the graphics card, not the processor, sets the frame rate on a card of this class (an RTX 3060 worked 40 to 100 ms a frame in the world on the Series S profile with the game's own upscaling). " +
+                    "So its work is cut first: the Series S profile (1080p output){1}. Close other programs that use the card while playing (Magpie, Lossless Scaling, video editors).",
+                    card.Name, Settings.DlssUsable(store, card) ? ", DLSS Performance (scene at 960 x 540)" : ""));
+            }
             else if (card.Gb < 10)
             {
                 res = "1080";
@@ -781,16 +949,23 @@ namespace Foxhound
             bool generate = false;
             if (usable)
             {
-                // Under 10 GB: Performance (memory); 10 to 19 GB: Balanced (4K: Performance); 20 GB and more: Quality (4K: Balanced).
-                string mode = card.Gb > 0 && card.Gb < 10 ? "performance"
+                // Light card: Performance (the card is the limit). Otherwise under 10 GB: Performance (memory); 10 to 19 GB:
+                // Balanced (4K: Performance); 20 GB and more: Quality (4K: Balanced).
+                string mode = light || card.Gb > 0 && card.Gb < 10 ? "performance"
                     : card.Gb >= 19.5 ? (res == "4k" ? "balanced" : "quality")
                     : res == "4k" ? "performance" : "balanced";
                 picks.Add(new KeyValuePair<string, string>("dlss", mode));
+                // The network: on a light card the lightest (E: 0.65 ms a frame on an RTX 3060 against 2.6 ms for NVIDIA's
+                // pick in Performance mode, M); elsewhere auto (K on RTX 20 and 30, NVIDIA's pick on later cards).
+                picks.Add(new KeyValuePair<string, string>("dlss_model", light ? "e" : "auto"));
+                if (light) notes.Add("DLSS model E, the lightest network: on an RTX 3060 it took 0.65 ms a frame where NVIDIA's own pick for Performance mode (M) took 2.6 ms. K is sharper in motion for about 1 ms more.");
                 // Frame Generation: left off. On the tested PC (2026-11-29) it held the title at 14 fps (the present
                 // call blocked about 67 ms a frame), cost 1.4 GB of card memory and smeared the interface when
                 // the picture without it was missing.
                 if (series >= 40)
                     notes.Add("Frame Generation is left off: on the tested PC it dropped the game to 14 fps and smeared the interface. It can still be turned on by hand.");
+                else if (series >= 20)
+                    notes.Add("Frame Generation is left off: DLSS Frame Generation needs an RTX 40 or later. AMD FSR 3 frame generation runs on this card, but it costs the card time too: try it only once the game holds 30 fps.");
                 picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
             }
             else if (card.Nvidia && series >= 20 && Settings.StreamlineDir(store).Length == 0)
@@ -807,8 +982,12 @@ namespace Foxhound
             picks.Add(new KeyValuePair<string, string>("vram", "auto"));
             picks.Add(new KeyValuePair<string, string>("textures", "auto"));
             picks.Add(new KeyValuePair<string, string>("ambient", "0.8"));
-            // v0.8.2 fixed the water's dark blocks: its lighting is on again for everyone.
+            // v0.8.2 fixed the water's dark blocks: its lighting is on again for everyone, light cards too. (The "about
+            // 15 ms" of leaving it out was measured before the fix: one of its two programs never ended on NVIDIA
+            // cards, 8.5 ms of an RTX 4070 SUPER; what is left is about 0.4 ms of that card, commit 85b56b9.)
             picks.Add(new KeyValuePair<string, string>("water", "light"));
+            string pcie = PcieNote(card);
+            if (pcie != null) notes.Add(pcie);
             if (card.Amd) notes.Add("AMD card: no DLSS; the game's own FidelityFX upscaling is used. AMD FSR 3 frame generation can be turned on by hand (smoother, some artefacts in rain and on edges).");
             if (generate) notes.Add("Frame rate 30 with Frame Generation: 60 frames a second are shown.");
             if (ram > 0 && ram < 30) notes.Add(string.Format("{0:0} GB of RAM: the tested PC has 32 GB, and the game uses about 48 GB of memory in all. The page file must cover the rest (Play warns when it cannot).", ram));
@@ -1018,6 +1197,7 @@ namespace Foxhound
             }
             bool dlss = Settings.DlssUsable(store, card);
             boxes["dlss"].Enabled = dlss;
+            boxes["dlss_model"].Enabled = dlss && store.Get("dlss", "balanced") != "off";
             // (Lossless Scaling needs no DLSS: the choice stays open on every card.)
             boxes["framegen"].Enabled = true;
             boxes["build"].Enabled = Settings.DiagThere();
@@ -1036,7 +1216,7 @@ namespace Foxhound
         void ShowHint(Opt o)
         {
             string more = "";
-            if (o.Key == "dlss" && !Settings.DlssUsable(store, card) || o.Key == "framegen" && !Settings.DlssUsable(store, card) && store.Get("framegen", "0") != "lossless")
+            if ((o.Key == "dlss" || o.Key == "dlss_model") && !Settings.DlssUsable(store, card) || o.Key == "framegen" && !Settings.DlssUsable(store, card) && store.Get("framegen", "0") != "lossless")
                 more = Settings.SeriesS(store) ? " (Not with the Series S profile.)"
                     : !card.Nvidia && card.Gb > 0 ? " (No NVIDIA card found.)" : " (Set the Streamline folder in the launcher window first.)";
             Hint.Text = o.Hint + more;
@@ -1492,6 +1672,8 @@ namespace Foxhound
             y += 42;
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
             if (!store.Has("dlss") && Settings.StreamlineDir(store).Length == 0) FindStreamline();
+            // Ultra Performance was offered by 0.8.2.4 and broke the game's picture in play: the saved choice becomes Performance.
+            if (store.Get("dlss", "") == "ultraperformance") { store.Set("dlss", "performance"); store.Save(); }
             panel = new OptionsPanel(store, card, false, w);
             panel.Location = new Point(x, y);
             y += panel.Height + 4;
@@ -1724,6 +1906,8 @@ namespace Foxhound
             if (exe.Length == 0 || !File.Exists(exe)) { PickGame(); exe = store.Get("game_exe", ""); if (exe.Length == 0 || !File.Exists(exe)) return; }
             string memory = MemoryCheck.Warning();
             if (memory != null && MessageBox.Show(this, memory, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            string shared = SharedCard.Warning(store, card);
+            if (shared != null && MessageBox.Show(this, shared, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
             bool fetchD3d12 = D3d12Check.Missing(here);
             if (fetchD3d12 && MessageBox.Show(this, D3d12Check.Question, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
