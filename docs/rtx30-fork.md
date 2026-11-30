@@ -115,9 +115,40 @@ city, standing still):
 A draw that only reads through a view, followed by a dispatch that writes what
 it read, is not waited for in this mode (write after read).
 
+### What the title's barriers say (`VICTORY_BARRIER_CONTENT`, measured 2026-12-01)
+
+The groups read with the PC's `D3D12_BARRIER_GROUP` layout give plausible values
+(syncs render target 0x40, all shading 0x1000, copy 0x200, indirect 0x800;
+accesses render target 0x8, unordered 0x10, shader resource 0x80, copy dest
+0x400, none 0x80000000; layouts 2, 3, 6, plus 0x1f, which the PC does not have:
+render targets go there with no access after them and come back from it). In
+the city, of about 22,000 barriers a second the most met are writes through
+views: buffers and textures unordered access to unordered access or to shader
+resource, and back (write after read). Only 17% have nothing but reads and
+target writes on both sides.
+
+`VICTORY_BARRIER_CONTENT=1` left out about 10,000 waits every 10 s, but most of
+them the clean mode left out anyway: the waits recorded fell by only about 5%.
+Each "on" turn against the "off" turns around it: -9%, -3%, -12%, -1%, +3%,
++12%, -4% frames a second (draws steady at 6,200-7,800). No gain: it stays off.
+
+## The view heap on NVIDIA (black surfaces)
+
+NVIDIA's view heaps hold 1,000,000 views; the title's has 1,245,184 slots, and
+the layer keeps 393,216 at the top of the host heap for tables it makes per
+draw (`capped_dynamic`). Title slots at or past 606,783 have no host view: a
+shader that picks one by an index it computes reads a slot of those tables or
+the null slot (black). The log's census of the title's heap (16 lines a run,
+`slots_in_use`) found 15,000-17,000 views, 11,600-12,000 of them below 65,536
+and the rest spread over slots 327,680-1,245,183, 240-370 in every 65,536: about
+2,300-3,400 of them (15-20%) past 606,783. Upstream issue #105 (black patches
+on beach terrain) suspects the same cap; AMD hosts make heaps of 2^21 views and
+do not have it. A fix needs the translator to send title indices past the
+host's slots through a table of slots the layer fills.
+
 ## Next
 
-The mesh programs: the program's own counts instead of the maxima, and outputs
+The view heap remap above. The mesh programs: the program's own counts instead of the maxima, and outputs
 the pixel program never reads left out. A change to the translator re-translates
 every shader and makes the driver compile every pipeline again (about 40 minutes
 on this PC, once per change).
