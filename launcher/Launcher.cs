@@ -1284,30 +1284,39 @@ namespace Onyx
             if (!fitted) { fitted = true; Scaling.Fit(this); }
             base.OnLoad(e);
         }
+
+        [DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        // A black title bar (Windows 10 2004 and later; elsewhere nothing happens).
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            try { int on = 1; DwmSetWindowAttribute(Handle, 20, ref on, 4); }
+            catch (Exception) { }
+        }
     }
 
     static class Theme
     {
-        public static readonly Color Back = Color.FromArgb(24, 26, 31);
-        public static readonly Color Panel = Color.FromArgb(34, 37, 44);
-        public static readonly Color Text = Color.FromArgb(232, 234, 238);
-        public static readonly Color Dim = Color.FromArgb(160, 166, 178);
-        public static readonly Color Accent = Color.FromArgb(232, 142, 48);
-        public static readonly Color Good = Color.FromArgb(120, 200, 130);
+        // Onyx: black and white, nothing else.
+        public static readonly Color Back = Color.FromArgb(8, 8, 9);
+        public static readonly Color Panel = Color.FromArgb(22, 22, 24);
+        public static readonly Color Line = Color.FromArgb(58, 58, 62);
+        public static readonly Color Text = Color.FromArgb(245, 245, 245);
+        public static readonly Color Dim = Color.FromArgb(138, 138, 144);
+        public static readonly Color Accent = Color.FromArgb(255, 255, 255);
+        public static readonly Color Good = Color.FromArgb(200, 200, 205);
         public static readonly Font Body = Scaling.Font("Segoe UI", 9.5f);
         public static readonly Font Small = Scaling.Font("Segoe UI", 8.5f);
-        public static readonly Font Head = Scaling.Font("Segoe UI Semibold", 17f);
+        public static readonly Font Head = Scaling.Font("Segoe UI Black", 20f);
 
         public static Button Button(string text, bool accent)
         {
-            Button b = new Button();
-            b.Text = text;
-            b.FlatStyle = FlatStyle.Flat;
-            b.FlatAppearance.BorderColor = accent ? Accent : Color.FromArgb(70, 75, 88);
-            b.BackColor = accent ? Accent : Panel;
-            b.ForeColor = accent ? Color.Black : Text;
-            b.Font = accent ? Scaling.Font("Segoe UI Semibold", 10.5f) : Body;
-            b.Height = 34;
+            Button b = new BounceButton(accent);
+            b.Text = accent ? text.ToUpperInvariant() : text;
+            b.Font = accent ? Scaling.Font("Segoe UI Black", 10.5f) : Scaling.Font("Segoe UI Semibold", 9.5f);
+            b.Height = 36;
             return b;
         }
 
@@ -1316,6 +1325,109 @@ namespace Onyx
             Label l = new Label();
             l.Text = text; l.Font = font; l.ForeColor = color; l.BackColor = Color.Transparent; l.AutoSize = true;
             return l;
+        }
+    }
+
+    // A button that springs: it swells under the mouse, squashes when pressed and overshoots back (a damped
+    // spring stepped 60 times a second while it moves). Rounded, drawn by hand: white on black, or black on
+    // white for the main action, with a soft white glow on that one while the mouse is over it.
+    class BounceButton : Button
+    {
+        readonly bool accent;
+        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
+        float scale = 1f, speed, target = 1f, glow, glowTarget;
+        bool over;
+
+        public BounceButton(bool accent)
+        {
+            this.accent = accent;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            FlatStyle = FlatStyle.Flat;
+            FlatAppearance.BorderSize = 0;
+            BackColor = Theme.Back;
+            ForeColor = accent ? Color.Black : Theme.Text;
+            Cursor = Cursors.Hand;
+            tick.Interval = 16;
+            tick.Tick += delegate { Step(); };
+        }
+
+        void Aim(float to)
+        {
+            target = to;
+            glowTarget = over ? 1f : 0f;
+            tick.Start();
+        }
+
+        void Step()
+        {
+            // Stiff, lightly damped: about two visible wobbles before it rests.
+            speed += (target - scale) * 0.32f;
+            speed *= 0.62f;
+            scale += speed;
+            glow += (glowTarget - glow) * 0.2f;
+            if (Math.Abs(target - scale) < 0.0015f && Math.Abs(speed) < 0.0015f && Math.Abs(glowTarget - glow) < 0.01f)
+            {
+                scale = target; speed = 0; glow = glowTarget;
+                tick.Stop();
+            }
+            Invalidate();
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { over = true; Aim(1.05f); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { over = false; Aim(1f); base.OnMouseLeave(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { Aim(0.9f); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { Aim(over ? 1.05f : 1f); base.OnMouseUp(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) tick.Dispose();
+            base.Dispose(disposing);
+        }
+
+        static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float radius)
+        {
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Back);
+            // Drawn inside a margin, so that it can swell without being cut.
+            float inset = 5f;
+            float w = (Width - 2 * inset) * scale, h = (Height - 2 * inset) * scale;
+            RectangleF r = new RectangleF((Width - w) / 2f, (Height - h) / 2f, w, h);
+            float radius = h / 2f;
+            bool on = Enabled;
+            if (accent && on && glow > 0.01f)
+                for (int i = 3; i >= 1; i--)
+                {
+                    RectangleF halo = RectangleF.Inflate(r, i * 1.6f, i * 1.6f);
+                    using (System.Drawing.Drawing2D.GraphicsPath hp = Round(halo, halo.Height / 2f))
+                    using (SolidBrush hb = new SolidBrush(Color.FromArgb((int)(glow * 38 / i), 255, 255, 255)))
+                        g.FillPath(hb, hp);
+                }
+            using (System.Drawing.Drawing2D.GraphicsPath path = Round(r, radius))
+            {
+                Color fill = accent ? (on ? Color.White : Color.FromArgb(90, 90, 94))
+                    : Color.FromArgb(Math.Min(255, 22 + (int)(glow * 26)), Math.Min(255, 22 + (int)(glow * 26)), Math.Min(255, 24 + (int)(glow * 26)));
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
+                if (!accent)
+                    using (Pen p = new Pen(over && on ? Color.FromArgb(235, 235, 235) : Theme.Line, 1.2f)) g.DrawPath(p, path);
+            }
+            Color text = !on ? Theme.Dim : accent ? Color.Black : Theme.Text;
+            using (Font f = new Font(Font.FontFamily, Font.Size * scale, Font.Style, Font.Unit))
+                TextRenderer.DrawText(g, Text, f, Rectangle.Round(r), text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
     }
 
@@ -1347,6 +1459,20 @@ namespace Onyx
                 c.DropDownStyle = ComboBoxStyle.DropDownList;
                 c.FlatStyle = FlatStyle.Flat;
                 c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; c.Font = Theme.Body;
+                // Drawn by hand: dark rows, the chosen one white, and dark too when the list is off.
+                c.DrawMode = DrawMode.OwnerDrawFixed;
+                c.ItemHeight = Scaling.Font("Segoe UI", 9.5f).Height + 6;
+                c.DrawItem += delegate(object sender, DrawItemEventArgs e)
+                {
+                    ComboBox box = (ComboBox)sender;
+                    bool picked = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
+                    Color back = picked ? Theme.Text : Theme.Panel;
+                    Color fore = !box.Enabled ? Theme.Dim : picked ? Color.Black : Theme.Text;
+                    using (SolidBrush b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
+                    if (e.Index >= 0)
+                        TextRenderer.DrawText(e.Graphics, box.Items[e.Index].ToString(), box.Font, new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height), fore,
+                            TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+                };
                 c.Location = new Point(labelWidth, y);
                 c.Width = width - labelWidth - tagWidth - (menu ? 10 : 0);
                 c.Items.AddRange(o.Names);
@@ -1850,11 +1976,11 @@ namespace Onyx
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
             const int w = 600, x = 28;
-            Label head = Theme.Label("Onyx", Theme.Head, Theme.Text);
-            head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Real frames first, tuned for RTX 30 class cards. Based on foxhound. Your own copy of the title only.", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x + 2, 56);
-            int y = 88;
+            Label head = Theme.Label("ONYX", Theme.Head, Theme.Text);
+            head.Location = new Point(x - 2, 12);
+            Label sub = Theme.Label("Tuned for RTX 30 class cards  ·  based on foxhound  ·  your own copy of the title only", Theme.Small, Theme.Dim);
+            sub.Location = new Point(x + 2, 62);
+            int y = 92;
             gameBox = PathRow("Game folder", x, y, w, PickGame);
             y += 34;
             streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
@@ -1886,7 +2012,7 @@ namespace Onyx
             status.Location = new Point(x, y); status.Size = new Size(w, 34);
             y += 38;
             Button play = Theme.Button("Play", true);
-            play.Location = new Point(x, y); play.Size = new Size(200, 40);
+            play.Location = new Point(x, y); play.Size = new Size(200, 46);
             Button keys = Theme.Button("Controls", false);
             keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
             keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
@@ -1900,15 +2026,11 @@ namespace Onyx
             Button quit = Theme.Button("Close", false);
             quit.Location = new Point(x + 532, y + 3); quit.Width = 68;
             quit.Click += delegate { Close(); };
-            // Looks at the card, the monitor, the RAM and the processor, and sets the lists (after asking).
-            Button recommend = Theme.Button("Recommended settings", false);
-            recommend.Location = new Point(x + w - 176, 22); recommend.Size = new Size(176, 30);
-            recommend.Enter += delegate { panel.Hint.Text = "Checks this PC (graphics card and its memory, monitor resolution and refresh rate, RAM, processor threads, Windows' GPU scheduling) and proposes the settings for the highest frame rate that keeps the picture. Nothing changes before you agree."; };
-            recommend.Click += delegate
-            {
-                if (Recommended.Ask(this, store, card, false)) { panel.Fill(); status.Text = "The recommended settings are set."; }
-            };
-            Controls.AddRange(new Control[] { head, sub, recommend, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
+            // (No "Recommended settings" button: the presets, Auto among them, take its place.)
+            // A thin white rule under the name, the one ornament.
+            Panel rule = new Panel();
+            rule.BackColor = Theme.Text; rule.Location = new Point(x + 2, 52); rule.Size = new Size(46, 3);
+            Controls.AddRange(new Control[] { head, rule, sub, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
             ClientSize = new Size(w + 2 * x, y + 62);
             AcceptButton = play;
             watch.Interval = 40;
@@ -1970,7 +2092,8 @@ namespace Onyx
             }
             // Once, at the first start that has a game folder: this PC is looked at and settings are proposed
             // (not when a shortcut starts the game at once, nor with the preset Auto, which follows the PC already).
-            if (!playAtOnce && store.Get("recommended_asked", "0") != "1" && store.Get("preset", "custom") != "auto" && File.Exists(store.Get("game_exe", "")))
+            // (Not asked any more: the presets take its place.)
+            if (false && !playAtOnce && store.Get("recommended_asked", "0") != "1" && File.Exists(store.Get("game_exe", "")))
             {
                 store.Set("recommended_asked", "1");
                 store.Save();
