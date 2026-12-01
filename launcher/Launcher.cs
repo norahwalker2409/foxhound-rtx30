@@ -36,8 +36,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Settings and start for the foxhound layer")]
 [assembly: AssemblyCompany("readmet3xt-lab")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.6")]
-[assembly: AssemblyFileVersion("0.8.2.6")]
+[assembly: AssemblyVersion("0.8.2.7")]
+[assembly: AssemblyFileVersion("0.8.2.7")]
 
 namespace Foxhound
 {
@@ -556,13 +556,16 @@ namespace Foxhound
                 new Opt("framegen", "Frame Generation", false, "0",
                     card.Rtx50 ? new string[] { "0", "1", "3", "4", "fsr", "lossless" }
                         : card.DlssFrameGen ? new string[] { "0", "1", "fsr", "lossless" }
+                        : card.RtxSeries >= 20 ? new string[] { "0", "fsr", "unlocker", "lossless" }
                         : new string[] { "0", "fsr", "lossless" },
                     card.Rtx50
                         ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                         : card.DlssFrameGen ? new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
-                        // RTX 20 and 30: no DLSS Frame Generation on these cards.
+                        // RTX 20 and 30: DLSS Frame Generation only through the third-party MFG Unlocker.
+                        : card.RtxSeries >= 20 ? new string[] { "Off", "AMD FSR 3, 2x", Settings.UnlockerThere() ? "DLSS 2x through MFG Unlocker (third party, found)" : "DLSS 2x through MFG Unlocker (not found: see the hint)", "Lossless Scaling (start it yourself)" }
                         : new string[] { "Off", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x and 4x (RTX 50 only) are DLSS Multi Frame Generation, not tested here. " +
+                    "DLSS through MFG Unlocker (RTX 20 and 30, untested in this build): MFG Unlocker by dashdogy (open source, MIT, github.com/dashdogy/MFG-Unlocker, not ours and not signed) lets DLSS Frame Generation run on these cards; its menu (Backspace) can also switch to Intel's XeSS frame generation. DLSS's frames usually keep shadows and moving cars steadier than FSR 3's (not measured in this game), but it costs the card more time and more of its memory (DLSS Frame Generation took 1.4 GB on the development PC at 1440p). Download MFGUnlocker-v1.7.2.zip from its Releases page, rename MFGUnlocker.dll to winmm.dll and put it beside victory.exe; needs DLSS on. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside victory.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
                     "Experimental: reports of the title stopping at its first loading with DLSS on: with the 60 fps frame rate (RTX 4090, RTX 5070 Ti), and with 30 fps on a PC whose memory for programs (RAM and page file) was nearly used up (RTX 5070, issue #9)."),
@@ -578,6 +581,12 @@ namespace Foxhound
                     new string[] { "auto", "sharp", "ondemand" },
                     new string[] { "Auto (all detail)", "All detail loaded (sharp)", "Detail on demand (less VRAM, blurry or missing textures)" },
                     "All detail loaded: every texture level is put on the card. On demand: levels are loaded as they are needed; less memory, but on a full card textures stay blurry or missing (Series S test at 6 GB, 2026-11-28). Auto: all detail on every card."),
+                new Opt("texture_limit", "Texture size", false, "auto",
+                    new string[] { "auto", "full", "2048", "1024" },
+                    new string[] { "Auto (" + Settings.TextureLimitText(Settings.TextureLimitFor(card)) + " on this card)", "Full (as the title has them)", "Up to 2048 pixels (8 GB cards)", "Up to 1024 pixels (6 GB cards)" },
+                    "New in this test build, untested: the largest textures (block-compressed ones the game fills, of 2048 or 4096 pixels) are put on the card without their largest level(s), up to the size chosen. Each level left out is three quarters of that texture's memory, on the card and in the PC's memory that uploads it. " +
+                    "Up close they are softer; from a few metres the picture is the same. Measured by others with the same idea (fxceless/victory-fork PR #610): an RTX 3050 8 GB on the Series S profile went from about 355 to about 220 ms a frame and freed about 1 GB. " +
+                    "Auto: 1024 under 6.5 GB of card memory, 2048 under 8.5 GB, full above. Tables the game reads texel by texel are never made smaller."),
                 new Opt("water", "Water", false, "light",
                     new string[] { "light", "nopatches" },
                     new string[] { "With its light (as on the console)", "Without its light (darker water)" },
@@ -645,7 +654,55 @@ namespace Foxhound
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR",
             "VICTORY_DLSS_PRESET", "VICTORY_TITLE_AFFINITY", "VICTORY_PRIORITY_BOOST",
             "VICTORY_JOIN_PARTS", "VICTORY_BARRIER_CLEAN", "VICTORY_BARRIER_CONTENT", "VICTORY_AB",
+            // (The texture size limit changes what goes on the card, not a shader.)
+            "VICTORY_TEXTURE_MAX_SIZE", "VICTORY_TEXTURE_DROP_MIPS",
         };
+
+        // The texture size limit for a card by its memory (the "Texture size" list's Auto): 1024 under 6.5 GB, 2048
+        // under 8.5 GB, else none ("full"). Not measured in this game on this fork: the rule follows the memory a
+        // 6 or 8 GB card has left on the Series S profile (fxceless/victory-fork PR #610 reports).
+        public static string TextureLimitFor(Card card)
+        {
+            if (card.Gb > 0 && card.Gb < 6.5) return "1024";
+            if (card.Gb > 0 && card.Gb < 8.5) return "2048";
+            return "full";
+        }
+
+        public static string TextureLimit(Store s, Card card)
+        {
+            string v = s.Get("texture_limit", "auto");
+            return v == "full" || v == "2048" || v == "1024" ? v : TextureLimitFor(card);
+        }
+
+        public static string TextureLimitText(string limit)
+        {
+            return limit == "full" ? "full size" : "up to " + limit + " pixels";
+        }
+
+        // MFG Unlocker (dashdogy, MIT, not signed) beside victory.exe under one of the names a program loads early: the
+        // file, or null. Known by its version resource (product "MFG Unlocker").
+        static readonly string[] UnlockerNames = { "winmm.dll", "version.dll", "dxgi.dll", "dinput8.dll", "winhttp.dll" };
+
+        public static string UnlockerFile()
+        {
+            string dir = Path.GetDirectoryName(Application.ExecutablePath);
+            foreach (string name in UnlockerNames)
+            {
+                string path = Path.Combine(dir, name);
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    FileVersionInfo v = FileVersionInfo.GetVersionInfo(path);
+                    if ((v.ProductName ?? "").IndexOf("MFG Unlocker", StringComparison.OrdinalIgnoreCase) >= 0
+                        || string.Equals(v.OriginalFilename, "MFGUnlocker.dll", StringComparison.OrdinalIgnoreCase))
+                        return path;
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        public static bool UnlockerThere() { return UnlockerFile() != null; }
 
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
 
@@ -708,7 +765,14 @@ namespace Foxhound
                     // 3x and 4x: Multi Frame Generation, RTX 50 only (the layer asks no more than the card can).
                     if (fg != "1" && card.Rtx50) env["VICTORY_FRAMEGEN_FRAMES"] = fg;
                 }
+                // RTX 20 and 30 with MFG Unlocker beside victory.exe: it lets Streamline's DLSS Frame Generation run on
+                // the card (as FRAMEGEN=1 in Further switches did on the RTX 3060, 2026-11-30). Without the file the
+                // choice does nothing.
+                if (fg == "unlocker" && !card.DlssFrameGen && card.RtxSeries >= 20 && UnlockerThere()) env["VICTORY_FRAMEGEN"] = "1";
             }
+            // The texture size limit ("Texture size"; resource.rs `limit_base`).
+            string textureLimit = TextureLimit(s, card);
+            if (textureLimit != "full") env["VICTORY_TEXTURE_MAX_SIZE"] = textureLimit;
             double limit;
             if (double.TryParse(s.Get("vram", "auto"), out limit)) env["VICTORY_VRAM_BUDGET_MB"] = ((int)(limit * 1024)).ToString();
             string textures = s.Get("textures", "auto");
@@ -971,7 +1035,7 @@ namespace Foxhound
                 if (series >= 40)
                     notes.Add("Frame Generation is left off: on the tested PC it dropped the game to 14 fps and smeared the interface. It can still be turned on by hand.");
                 else if (series >= 20)
-                    notes.Add("Frame Generation is left off: DLSS Frame Generation needs an RTX 40 or later. AMD FSR 3 frame generation runs on this card, but it costs the card time too: try it only once the game holds 30 fps.");
+                    notes.Add("Frame Generation is left off: every kind costs the card time, and under about 30 rendered frames a second the made-up frames show artefacts (shadows and cars that move). To try it: AMD FSR 3 (lighter), or DLSS through MFG Unlocker, a third-party file (see the Frame Generation hint; it needs more of the card's memory).");
                 picks.Add(new KeyValuePair<string, string>("framegen", generate ? "1" : "0"));
             }
             else if (card.Nvidia && series >= 20 && Settings.StreamlineDir(store).Length == 0)
@@ -987,6 +1051,14 @@ namespace Foxhound
             else notes.Add("Frame rate 30, steady (60 also needs 30 GB of RAM and 12 processor threads or more).");
             picks.Add(new KeyValuePair<string, string>("vram", "auto"));
             picks.Add(new KeyValuePair<string, string>("textures", "auto"));
+            // The texture size limit by the card's memory (Settings.TextureLimitFor; new in this test build).
+            picks.Add(new KeyValuePair<string, string>("texture_limit", "auto"));
+            string textureLimit = Settings.TextureLimitFor(card);
+            if (textureLimit != "full")
+                notes.Add(string.Format("{0:0} GB of card memory: the largest textures are put on the card at {1} (new in this test build, not tested in play yet). If something looks wrong, set Texture size to Full and tell us.",
+                    card.Gb, Settings.TextureLimitText(textureLimit)));
+            if (card.Name.IndexOf("Laptop", StringComparison.OrdinalIgnoreCase) >= 0)
+                notes.Add("Laptop graphics: plug the charger in, set Windows' power mode to Best performance, and if the laptop has a switch for the discrete graphics alone (MUX, Advanced Optimus, \"dGPU only\" in its control app), use it: otherwise every frame is passed through the processor's graphics on its way to the screen.");
             picks.Add(new KeyValuePair<string, string>("ambient", "0.8"));
             // v0.8.2 fixed the water's dark blocks: its lighting is on again for everyone, light cards too. (The "about
             // 15 ms" of leaving it out was measured before the fix: one of its two programs never ended on NVIDIA
@@ -997,6 +1069,7 @@ namespace Foxhound
             if (card.Amd) notes.Add("AMD card: no DLSS; the game's own FidelityFX upscaling is used. AMD FSR 3 frame generation can be turned on by hand (smoother, some artefacts in rain and on edges).");
             if (generate) notes.Add("Frame rate 30 with Frame Generation: 60 frames a second are shown.");
             if (ram > 0 && ram < 30) notes.Add(string.Format("{0:0} GB of RAM: the tested PC has 32 GB, and the game uses about 48 GB of memory in all. The page file must cover the rest (Play warns when it cannot).", ram));
+            if (ram > 0 && ram < 20) notes.Add("Under 20 GB of RAM: keep the page file managed by Windows on the SSD (it grows as needed), close the browser and other programs before Play, and expect pauses while the world streams in; the Series S profile and a texture size limit leave the most room.");
             if (threads < 12) notes.Add(string.Format("{0} processor threads (tested: 16): the processor is the limit in busy scenes, expect under 30 fps there.", threads));
             return picks;
         }
@@ -1658,7 +1731,7 @@ namespace Foxhound
                     if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
                 }
             }
-            Text = "Foxhound";
+            Text = "Foxhound 0.8.2.7 RTX 30 test build (untested)";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1667,7 +1740,7 @@ namespace Foxhound
             const int w = 600, x = 28;
             Label head = Theme.Label("Foxhound", Theme.Head, Theme.Text);
             head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Runs your own copy of the title. No game files are included.", Theme.Small, Theme.Dim);
+            Label sub = Theme.Label("Test build, not tested in play: 0.8.2.6 is the stable one. Your own copy of the title only.", Theme.Small, Theme.Dim);
             sub.Location = new Point(x + 2, 56);
             int y = 88;
             gameBox = PathRow("Game folder", x, y, w, PickGame);

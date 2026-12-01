@@ -5712,17 +5712,43 @@ fn make_twinned(
 /// on (`crate::resource::held_only`). What it shows of larger ones, if any,
 /// is left out.
 fn from_base(desc: &mut D3D12_SHADER_RESOURCE_VIEW_DESC, base: u32) {
-    if desc.ViewDimension != D3D12_SRV_DIMENSION_TEXTURE2D {
-        return;
+    // (A one-layer texture can also be viewed as an array of one: the
+    // texture size limit's copies are seen that way too. Cubes have six
+    // layers and are never made so; their arms are for completeness.)
+    // SAFETY: each arm the member its dimension says.
+    unsafe {
+        match desc.ViewDimension {
+            D3D12_SRV_DIMENSION_TEXTURE2D => {
+                let t = &mut desc.Anonymous.Texture2D;
+                shift_levels(base, &mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+            }
+            D3D12_SRV_DIMENSION_TEXTURE2DARRAY => {
+                let t = &mut desc.Anonymous.Texture2DArray;
+                shift_levels(base, &mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+            }
+            D3D12_SRV_DIMENSION_TEXTURECUBE => {
+                let t = &mut desc.Anonymous.TextureCube;
+                shift_levels(base, &mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+            }
+            D3D12_SRV_DIMENSION_TEXTURECUBEARRAY => {
+                let t = &mut desc.Anonymous.TextureCubeArray;
+                shift_levels(base, &mut t.MostDetailedMip, &mut t.MipLevels, &mut t.ResourceMinLODClamp);
+            }
+            _ => {}
+        }
     }
-    // SAFETY: the member its dimension says.
-    let t = unsafe { &mut desc.Anonymous.Texture2D };
-    let lost = base.saturating_sub(t.MostDetailedMip);
-    t.MostDetailedMip = t.MostDetailedMip.saturating_sub(base);
-    if t.MipLevels != u32::MAX {
-        t.MipLevels = t.MipLevels.saturating_sub(lost).max(1);
+}
+
+/// A view's first level, level count and smallest-level clamp on a host copy
+/// whose level 0 is the title's level `base`: the same texels where the copy
+/// has them, else its largest level. A count of `u32::MAX` (all) stays.
+fn shift_levels(base: u32, first: &mut u32, levels: &mut u32, clamp: &mut f32) {
+    let lost = base.saturating_sub(*first);
+    *first = first.saturating_sub(base);
+    if *levels != u32::MAX {
+        *levels = levels.saturating_sub(lost).max(1);
     }
-    t.ResourceMinLODClamp = (t.ResourceMinLODClamp - base as f32).max(0.0);
+    *clamp = (*clamp - base as f32).max(0.0);
 }
 
 /// Writes of a slot with another view of the placed texture it showed,
@@ -6355,6 +6381,38 @@ mod tests {
         assert_eq!(view(5, u32::MAX, 5.5), (2, u32::MAX, 2.5));
         // (Two levels the copy has not.)
         assert_eq!(view(1, 4, 0.0), (0, 2, 0.0));
+    }
+
+    /// The same for a view of a one-layer texture as an array of one (the
+    /// texture size limit's host copies are seen so too).
+    #[test]
+    fn array_views_count_from_the_first_level_of_the_host_copy() {
+        let view = |first, levels, clamp| {
+            let mut desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_BC7_UNORM,
+                ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2DARRAY,
+                Shader4ComponentMapping: 5768,
+                Anonymous: D3D12_SHADER_RESOURCE_VIEW_DESC_0 {
+                    Texture2DArray: D3D12_TEX2D_ARRAY_SRV {
+                        MostDetailedMip: first,
+                        MipLevels: levels,
+                        FirstArraySlice: 0,
+                        ArraySize: 1,
+                        PlaneSlice: 0,
+                        ResourceMinLODClamp: clamp,
+                    },
+                },
+            };
+            from_base(&mut desc, 2);
+            // SAFETY: the member its dimension says.
+            let t = unsafe { desc.Anonymous.Texture2DArray };
+            (t.MostDetailedMip, t.MipLevels, t.ArraySize, t.ResourceMinLODClamp)
+        };
+        assert_eq!(view(0, 10, 0.0), (0, 8, 1, 0.0));
+        assert_eq!(view(0, u32::MAX, 0.0), (0, u32::MAX, 1, 0.0));
+        assert_eq!(view(3, 2, 3.5), (1, 2, 1, 1.5));
+        // (A view of left-out levels alone shows the copy's largest.)
+        assert_eq!(view(0, 1, 0.0), (0, 1, 1, 0.0));
     }
 
     /// 2D textures and arrays have a neutral stand-in, others a null view.

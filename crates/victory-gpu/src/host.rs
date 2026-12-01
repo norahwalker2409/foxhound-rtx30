@@ -11234,6 +11234,17 @@ impl Meter {
                 }
             }
             crate::pool::log();
+            if crate::resource::size_limited() {
+                let [copies, bytes, whole] = [0, 1, 2].map(|i| crate::resource::LIMITED[i].load(Ordering::Relaxed));
+                tracing::info!(
+                    "texture size limit (VICTORY_TEXTURE_MAX_SIZE, VICTORY_TEXTURE_DROP_MIPS), since the start: {copies} host copies \
+                     without their largest levels ({} MB on the card, {} MB of title memory whole); {} copies into or out of a \
+                     level a host copy leaves out, skipped",
+                    bytes >> 20,
+                    whole >> 20,
+                    crate::list::LEFT_OUT_LEVEL_COPIES.load(Ordering::Relaxed),
+                );
+            }
             if crate::resource::held_only() {
                 let [copies, bytes, grown, whole] = [0, 1, 2, 3].map(|i| crate::resource::HELD[i].load(Ordering::Relaxed));
                 let [flipped, missed] = [0, 1].map(|i| crate::descriptor::host::FLIPPED[i].load(Ordering::Relaxed));

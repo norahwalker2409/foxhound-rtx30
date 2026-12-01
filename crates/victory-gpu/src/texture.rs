@@ -215,6 +215,11 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
     ) else {
         return false;
     };
+    // Host copies that begin at other levels of their textures (the texture
+    // size limit, held levels): filled from title memory instead.
+    if crate::resource::host_base(placed) != crate::resource::host_base(source) {
+        return false;
+    }
     let Some(host) = host() else { return false };
     let through = {
         let mut map = THROUGH.lock().unwrap_or_else(|e| e.into_inner());

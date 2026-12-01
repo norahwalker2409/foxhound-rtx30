@@ -32,6 +32,9 @@ if ($Package) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item $exe, $victory $dir
     Copy-Item (Join-Path $repo 'launcher\README.txt') $dir
+    # The RTX 30 fork's own notes (this build's state, settings for small cards).
+    $rtx30 = Join-Path $repo 'launcher\README-RTX30.txt'
+    if (Test-Path $rtx30) { Copy-Item $rtx30 $dir }
     Copy-Item (Join-Path $repo 'LICENSE') $dir
     # Windows-10-Patch: the Agility SDK runtime beside victory.exe (see apps\victory\src\agility.rs)
     $agility = Join-Path $repo 'agility\D3D12'

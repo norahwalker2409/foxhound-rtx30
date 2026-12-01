@@ -1398,12 +1398,137 @@ fn base_level(desc: &ResourceDesc, first: u32) -> u32 {
     base
 }
 
+/// The texture size limit, for cards with little memory: the largest side a
+/// host copy keeps (`VICTORY_TEXTURE_MAX_SIZE=<texels>`, 256 at least; 0 or
+/// unset: no limit), and the levels left out of every large texture
+/// (`VICTORY_TEXTURE_DROP_MIPS=<n>`, at most 4, sides of 512 texels or more:
+/// the switch of fxceless/victory-fork PR #610 by ofc0urse, measured there on
+/// 6 and 8 GB cards: one level left out took an RTX 3050 8 GB on the Series S
+/// profile from about 355 to about 220 ms a frame and freed about 1 GB of it).
+#[cfg(windows)]
+fn size_limit() -> (u64, u32) {
+    static LIMIT: std::sync::OnceLock<(u64, u32)> = std::sync::OnceLock::new();
+    *LIMIT.get_or_init(|| {
+        let number = |name: &str| std::env::var(name).ok().and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(0);
+        let most = match number("VICTORY_TEXTURE_MAX_SIZE") {
+            0 => 0,
+            most => most.max(256),
+        };
+        let drop = number("VICTORY_TEXTURE_DROP_MIPS").min(4) as u32;
+        if most > 0 || drop > 0 {
+            tracing::info!(
+                max_size = most,
+                drop_levels = drop,
+                "texture size limit: the largest levels of large block-compressed textures the title fills are left out of their host copies (VICTORY_TEXTURE_MAX_SIZE, VICTORY_TEXTURE_DROP_MIPS)"
+            );
+        }
+        (most, drop)
+    })
+}
+
+/// How many of its largest levels a texture of `width` x `height` texels with
+/// `mips` levels leaves out: as many as bring its larger side to `most` texels
+/// or under (0: no such limit), and at least `drop` where its shorter side
+/// is 512 texels or more; at most 4, and one level is always kept.
+pub(crate) fn levels_over(width: u64, height: u64, mips: u32, most: u64, drop: u32) -> u32 {
+    let mut n = 0;
+    if most > 0 {
+        while n < 4 && (width.max(height) >> n) > most {
+            n += 1;
+        }
+    }
+    if drop > 0 && width.min(height) >= 512 {
+        n = n.max(drop.min(4));
+    }
+    n.min(mips.saturating_sub(1))
+}
+
+/// The level a host copy of a texture described by `desc` begins at under
+/// the size limit ([`size_limit`]); 0 for none. Block-compressed textures the
+/// title fills only (its materials: colour, normals, roughness; the bulk of
+/// what the card holds of it). Tables and data the title reads texel by texel
+/// (height maps, look-up tables, page tables) are kept whole: they are in
+/// other formats. The host copy's level 0 is then the title's level `n`,
+/// texel for texel, as for [`held_only`]'s copies ([`base_level`]: one 2D
+/// layer, no XOR mode, whole blocks): views shift their levels down, uploads
+/// read from that level, and copies go level by level (`list.rs`). Shaders
+/// see the texture at half the size per level left out; what samples it only
+/// loses detail.
+#[cfg(windows)]
+fn limit_base(desc: &ResourceDesc) -> u32 {
+    let (most, drop) = size_limit();
+    if (most == 0 && drop == 0) || !fills(desc) || !element(desc.format).is_some_and(|(_, block)| block == 4) {
+        return 0;
+    }
+    // (0 levels: 0 from `base_level` too.)
+    base_level(desc, levels_over(desc.width, u64::from(desc.height), u32::from(desc.mip_levels), most, drop))
+}
+
+/// Host copies made smaller by the size limit ([`limit_base`]) since the
+/// start, their bytes on the card, and the bytes of title memory their
+/// textures take whole.
+#[cfg(windows)]
+pub(crate) static LIMITED: [std::sync::atomic::AtomicU64; 3] = [const { std::sync::atomic::AtomicU64::new(0) }; 3];
+
+/// Whether the size limit is on ([`size_limit`]).
+#[cfg(windows)]
+pub(crate) fn size_limited() -> bool {
+    let (most, drop) = size_limit();
+    most > 0 || drop > 0
+}
+
+/// The title level that the host copy of title texture `this` begins at (its
+/// level 0): past 0 for [`held_only`]'s copies and under the size limit
+/// ([`limit_base`]); 0 for buffers and textures without a host copy. Not a use.
+#[cfg(windows)]
+pub(crate) fn host_base(this: This) -> u32 {
+    if this.is_null() {
+        return 0;
+    }
+    let r = resource(this);
+    if r.desc.dimension == BUFFER {
+        return 0;
+    }
+    r.host.made.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map_or(0, |(host, _)| host.base)
+}
+
+/// The host copy's subresource for subresource `index` of title texture
+/// `this`, whose host copy begins at title level `base` ([`host_base`]):
+/// `None` for a level the host copy leaves out.
+#[cfg(windows)]
+pub(crate) fn host_subresource(this: This, base: u32, index: u32) -> Option<u32> {
+    if base == 0 {
+        return Some(index);
+    }
+    let mips = u32::from(resource(this).desc.mip_levels).max(1);
+    subresource_from(mips, base, index)
+}
+
+/// [`host_subresource`] for a texture of `mips` levels a layer.
+pub(crate) fn subresource_from(mips: u32, base: u32, index: u32) -> Option<u32> {
+    let (mip, layer) = (index % mips, index / mips);
+    (mip >= base && base < mips).then(|| mip - base + layer * (mips - base))
+}
+
+/// Subresources of title texture `this` as the title numbers them (levels
+/// times layers, first plane).
+#[cfg(windows)]
+pub(crate) fn title_subresources(this: This) -> u32 {
+    let desc = &resource(this).desc;
+    let layers = if desc.dimension == TEXTURE_3D { 1 } else { u32::from(desc.depth_or_array_size).max(1) };
+    u32::from(desc.mip_levels).max(1) * layers
+}
+
 /// The bytes of title memory a placed texture with the resource description
 /// `desc` is read from for a view that starts at level `first`; `None` as
 /// [`placed_bytes`]. Remembered: asked for every slot that is looked at.
 #[cfg(windows)]
 pub(crate) fn placed_bytes_from(desc: &[u32; 14], first: u32) -> Option<u64> {
-    if first == 0 || !held_only() {
+    // (Under the texture size limit the levels a host copy leaves out are
+    // never read either: their memory need not be there.)
+    let limited = size_limited();
+    let first = if held_only() { first } else { 0 };
+    if first == 0 && !limited {
         return placed_bytes(desc);
     }
     type Known = std::collections::HashMap<([u32; 14], u32), Option<u64>>;
@@ -1415,6 +1540,10 @@ pub(crate) fn placed_bytes_from(desc: &[u32; 14], first: u32) -> Option<u64> {
             let whole = placed_bytes(desc)?;
             // SAFETY: 56 bytes in the description's layout.
             let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
+            let first = if limited { first.max(limit_base(&d)) } else { first };
+            if first == 0 {
+                return Some(whole);
+            }
             let Some(t) = texture_layout(&d).filter(|t| t.planes.len() == 1) else {
                 return Some(whole);
             };
@@ -1455,7 +1584,8 @@ pub(crate) fn want_level(this: This, first: u32) {
         r.host.wanted.fetch_min(first, Relaxed);
         return;
     };
-    if host.base == 0 || host.base <= base_level(&r.desc, first) {
+    // (Never past the size limit: those levels stay left out.)
+    if host.base == 0 || host.base <= base_level(&r.desc, first).max(limit_base(&r.desc)) {
         return;
     }
     r.host.wanted.store(first, Relaxed);
@@ -1758,7 +1888,15 @@ fn hosted(this: This, make: bool) -> Option<Made> {
             && r.desc.depth_or_array_size == 1
             && r.desc.mip_levels > 1
             && r.desc.sample_count <= 1;
-        if shape_fits && r.host.placed.load(Relaxed) && crate::tiles::wanted() {
+        // The size limit ([`limit_base`]), not for a texture that a view of
+        // another one's memory stands for ([`alias_of`]: its levels are copied
+        // over whole). Such a texture is not made level by level either: that
+        // path numbers levels as the title does (after PR #610's `bd2ccd8`).
+        let mut limit = limit_base(&r.desc);
+        if limit > 0 && alias_of(this).is_some() {
+            limit = 0;
+        }
+        if shape_fits && limit == 0 && r.host.placed.load(Relaxed) && crate::tiles::wanted() {
             let bytes = footprint(&r.desc).map_or(0, |f| f.size);
             let start = r.data() as u64;
             // What the upload can read: a console layout, no XOR mode
@@ -1792,6 +1930,24 @@ fn hosted(this: This, make: bool) -> Option<Made> {
                 base = base_level(&r.desc, first);
             }
         }
+        // Under the size limit the host copy never holds the levels it leaves
+        // out, whatever a view asks for ([`want_level`]).
+        let limited = texture.is_none() && limit > base;
+        if limited {
+            base = limit;
+            static FIRST: std::sync::Once = std::sync::Once::new();
+            FIRST.call_once(|| {
+                tracing::info!(
+                    resource = ?this,
+                    width = r.desc.width,
+                    height = r.desc.height,
+                    levels = r.desc.mip_levels,
+                    format = r.desc.format,
+                    from_level = base,
+                    "texture size limit: the first host copy without its largest levels"
+                );
+            });
+        }
         MADE_IN_PC.set(false);
         let texture = match texture {
             Some(texture) => Some(texture),
@@ -1823,7 +1979,11 @@ fn hosted(this: This, make: bool) -> Option<Made> {
         };
         host.base = base;
         host.grown.store(r.host.grown.swap(false, Relaxed), Relaxed);
-        if base > 0 {
+        if limited {
+            LIMITED[0].fetch_add(1, Relaxed);
+            LIMITED[1].fetch_add(host.bytes, Relaxed);
+            LIMITED[2].fetch_add(footprint(&r.desc).map_or(0, |f| f.size), Relaxed);
+        } else if base > 0 {
             HELD[0].fetch_add(1, Relaxed);
             HELD[1].fetch_add(host.bytes, Relaxed);
             HELD[3].fetch_add(footprint(&r.desc).map_or(0, |f| f.size), Relaxed);
@@ -3945,6 +4105,37 @@ pub(crate) fn test_buffer(width: u64) -> This {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The texture size limit: as many levels as bring the larger side to the
+    /// limit, at least the levels asked of every texture of 512 texels or
+    /// more, at most 4, and one level always kept.
+    #[test]
+    fn the_size_limit_leaves_out_the_levels_over_it() {
+        assert_eq!(levels_over(4096, 4096, 13, 1024, 0), 2);
+        assert_eq!(levels_over(2048, 1024, 12, 1024, 0), 1);
+        assert_eq!(levels_over(1024, 1024, 11, 1024, 0), 0);
+        assert_eq!(levels_over(16384, 512, 15, 512, 0), 4);
+        assert_eq!(levels_over(4096, 4096, 2, 1024, 0), 1);
+        assert_eq!(levels_over(4096, 4096, 1, 1024, 0), 0);
+        assert_eq!(levels_over(1024, 1024, 11, 0, 1), 1);
+        assert_eq!(levels_over(256, 1024, 11, 0, 1), 0);
+        assert_eq!(levels_over(4096, 4096, 13, 2048, 2), 2);
+        assert_eq!(levels_over(4096, 4096, 13, 0, 0), 0);
+    }
+
+    /// A title subresource's index in a host copy that begins at a later
+    /// level, and none for a level it leaves out.
+    #[test]
+    fn subresources_count_from_the_first_level_of_the_host_copy() {
+        assert_eq!(subresource_from(10, 0, 7), Some(7));
+        assert_eq!(subresource_from(10, 2, 0), None);
+        assert_eq!(subresource_from(10, 2, 1), None);
+        assert_eq!(subresource_from(10, 2, 2), Some(0));
+        assert_eq!(subresource_from(10, 2, 9), Some(7));
+        // The second layer of an array: its levels follow the first's eight.
+        assert_eq!(subresource_from(10, 2, 12), Some(8));
+        assert_eq!(subresource_from(10, 2, 11), None);
+    }
 
     /// A mipped BC texture in the PC's memory that the card reads
     /// ([`textures_in_pc`]): the runtime takes the heap (custom, no CPU

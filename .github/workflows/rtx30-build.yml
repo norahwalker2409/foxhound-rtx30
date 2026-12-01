@@ -1,0 +1,44 @@
+# The RTX 30 fork's build: checks, tests and the release package (launcher + layer) on a Windows runner, for
+# every push to the fork's branches and by hand. The package is kept as the run's artifact; releases are made from
+# it by hand, after a look at the run.
+name: RTX 30 build
+
+on:
+  push:
+    branches: [rtx30, 'rtx30-*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rtx30-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v5
+      # The version and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Clippy, diagnostics build
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Includes xtask's repository_passes_policy, the asset-policy check.
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Package
+        shell: pwsh
+        run: .\scripts\build-launcher.ps1 -Package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foxhound-rtx30-windows-x64
+          path: target/foxhound-windows-x64/
+          if-no-files-found: error
