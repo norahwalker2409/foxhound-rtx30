@@ -1299,23 +1299,54 @@ namespace Onyx
 
     static class Theme
     {
-        // Onyx: black and white, nothing else.
-        public static readonly Color Back = Color.FromArgb(8, 8, 9);
-        public static readonly Color Panel = Color.FromArgb(22, 22, 24);
-        public static readonly Color Line = Color.FromArgb(58, 58, 62);
-        public static readonly Color Text = Color.FromArgb(245, 245, 245);
-        public static readonly Color Dim = Color.FromArgb(138, 138, 144);
-        public static readonly Color Accent = Color.FromArgb(255, 255, 255);
-        public static readonly Color Good = Color.FromArgb(200, 200, 205);
-        public static readonly Font Body = Scaling.Font("Segoe UI", 9.5f);
-        public static readonly Font Small = Scaling.Font("Segoe UI", 8.5f);
-        public static readonly Font Head = Scaling.Font("Segoe UI Black", 20f);
+        // Onyx: ink with a soft sky-blue light behind frosted glass (the dark look of Nothi Labs' Nothi Theme).
+        public static readonly Color Back = Color.FromArgb(9, 11, 14);
+        public static readonly Color Glass = Color.FromArgb(118, 18, 24, 32);
+        public static readonly Color GlassHi = Color.FromArgb(18, 230, 242, 255);
+        public static readonly Color Panel = Color.FromArgb(13, 17, 22);     // fields: lists, text boxes
+        public static readonly Color Line = Color.FromArgb(31, 37, 44);
+        public static readonly Color Line2 = Color.FromArgb(44, 51, 59);
+        public static readonly Color Line3 = Color.FromArgb(69, 78, 88);
+        public static readonly Color Text = Color.FromArgb(232, 238, 245);
+        public static readonly Color Dim = Color.FromArgb(142, 153, 167);
+        public static readonly Color Dim2 = Color.FromArgb(92, 102, 115);
+        public static readonly Color Accent = Color.FromArgb(168, 209, 244);
+        public static readonly Color AccentHi = Color.FromArgb(194, 224, 250);
+        public static readonly Color OnAccent = Color.FromArgb(8, 17, 26);
+        public static readonly Color Good = Color.FromArgb(127, 212, 164);
+        public static readonly Color Warn = Color.FromArgb(242, 196, 107);
+
+        // The first of `names` installed here (Inter and Archivo are not on every PC; Bahnschrift, Segoe UI and
+        // Consolas are on every Windows 10 and 11).
+        static string Family(params string[] names)
+        {
+            foreach (string name in names)
+                foreach (FontFamily f in FontFamily.Families)
+                    if (string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase)) return name;
+            return names[names.Length - 1];
+        }
+
+        public static readonly string BodyFamily = Family("Inter", "Segoe UI");
+        public static readonly string DisplayFamily = Family("Bahnschrift", "Segoe UI");
+        public static readonly string MonoFamily = Family("Cascadia Mono", "Consolas");
+
+        public static Font Make(string family, float points, FontStyle style)
+        {
+            return new Font(Scaling.Font(family, points).FontFamily, Scaling.Font(family, points).Size, style);
+        }
+
+        public static readonly Font Body = Make(BodyFamily, 9.5f, FontStyle.Regular);
+        public static readonly Font Small = Make(BodyFamily, 8.5f, FontStyle.Regular);
+        public static readonly Font Head = Make(DisplayFamily, 20f, FontStyle.Bold);
+        public static readonly Font Brand = Make(DisplayFamily, 13f, FontStyle.Bold);
+        public static readonly Font Strong = Make(DisplayFamily, 10.5f, FontStyle.Bold);
+        public static readonly Font Cap = Make(MonoFamily, 7.5f, FontStyle.Regular);
 
         public static Button Button(string text, bool accent)
         {
             Button b = new BounceButton(accent);
             b.Text = accent ? text.ToUpperInvariant() : text;
-            b.Font = accent ? Scaling.Font("Segoe UI Black", 10.5f) : Scaling.Font("Segoe UI Semibold", 9.5f);
+            b.Font = accent ? Make(DisplayFamily, 11.5f, FontStyle.Bold) : Make(DisplayFamily, 9.5f, FontStyle.Bold);
             b.Height = 36;
             return b;
         }
@@ -1326,26 +1357,115 @@ namespace Onyx
             l.Text = text; l.Font = font; l.ForeColor = color; l.BackColor = Color.Transparent; l.AutoSize = true;
             return l;
         }
+
+        // A small caption in spaced capitals, as the reference look labels its groups.
+        public static Label Caption(string text)
+        {
+            return Label(text.ToUpperInvariant(), Cap, Dim);
+        }
+
+        public static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float radius)
+        {
+            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
+            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+            if (d < 1) { p.AddRectangle(r); return p; }
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+
+        // The window's backdrop: ink, two soft lights (sky blue up left, deep blue down right, a pale core) and
+        // a little film grain, made once per size.
+        public static Bitmap Backdrop(Size size)
+        {
+            Bitmap bmp = new Bitmap(Math.Max(1, size.Width), Math.Max(1, size.Height));
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                g.Clear(Back);
+                int w = size.Width, h = size.Height, m = Math.Max(w, h);
+                Glow(g, new RectangleF(-0.42f * m, -0.5f * m, 1.05f * m, 0.85f * m), Color.FromArgb(150, 79, 143, 203));
+                Glow(g, new RectangleF(w - 0.5f * m, h - 0.55f * m, 0.95f * m, 0.95f * m), Color.FromArgb(170, 26, 53, 84));
+                Glow(g, new RectangleF(-0.1f * m, -0.2f * m, 0.42f * m, 0.33f * m), Color.FromArgb(70, 203, 230, 252));
+                Random rnd = new Random(7);
+                for (int i = 0; i < 0; i++)  // (no grain: the panes that show the window through would show it twice)
+                {
+                    int a = rnd.Next(3, 9);
+                    bmp.SetPixel(rnd.Next(w), rnd.Next(h), Color.FromArgb(a, 255, 255, 255));
+                }
+            }
+            return bmp;
+        }
+
+        static void Glow(Graphics g, RectangleF r, Color core)
+        {
+            using (System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath())
+            {
+                p.AddEllipse(r);
+                using (System.Drawing.Drawing2D.PathGradientBrush b = new System.Drawing.Drawing2D.PathGradientBrush(p))
+                {
+                    b.CenterColor = core;
+                    b.SurroundColors = new Color[] { Color.FromArgb(0, core) };
+                    b.FocusScales = new PointF(0.1f, 0.1f);
+                    g.FillPath(b, p);
+                }
+            }
+        }
+    }
+
+    // A pane of frosted glass: what is behind it shows through, darkened, inside a rounded edge with a fine
+    // line and a lighter top edge.
+    class GlassPanel : Panel
+    {
+        public int Radius = 18;
+
+        public GlassPanel()
+        {
+            SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+            BackColor = Color.Transparent;
+        }
+
+        // In the background, so that the labels and buttons on it, which show their parent through, show the
+        // glass too.
+        protected override void OnPaintBackground(PaintEventArgs e)
+        {
+            base.OnPaintBackground(e);
+            Graphics g = e.Graphics;
+            g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            RectangleF r = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
+            using (System.Drawing.Drawing2D.GraphicsPath p = Theme.Round(r, Radius))
+            {
+                using (SolidBrush b = new SolidBrush(Theme.Glass)) g.FillPath(b, p);
+                using (Pen pen = new Pen(Theme.Line, 1f)) g.DrawPath(pen, p);
+            }
+            using (Pen hi = new Pen(Theme.GlassHi, 1f)) g.DrawLine(hi, Radius, 1.5f, Width - Radius, 1.5f);
+        }
     }
 
     // A button that springs: it swells under the mouse, squashes when pressed and overshoots back (a damped
-    // spring stepped 60 times a second while it moves). Rounded, drawn by hand: white on black, or black on
-    // white for the main action, with a soft white glow on that one while the mouse is over it.
+    // spring stepped 60 times a second while it moves). A pill drawn by hand: sky blue with ink text for the
+    // main action (with a soft glow under the mouse), glass with a fine line for the others.
     class BounceButton : Button
     {
         readonly bool accent;
         readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer();
         float scale = 1f, speed, target = 1f, glow, glowTarget;
         bool over;
+        // A card of a choice (the presets): a rounded box, outlined white when it is the chosen one.
+        public bool Card, Chosen;
+        public string Note = "";
 
         public BounceButton(bool accent)
         {
             this.accent = accent;
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
-            BackColor = Theme.Back;
-            ForeColor = accent ? Color.Black : Theme.Text;
+            BackColor = Color.Transparent;
+            ForeColor = accent ? Theme.OnAccent : Theme.Text;
             Cursor = Cursors.Hand;
             tick.Interval = 16;
             tick.Tick += delegate { Step(); };
@@ -1373,10 +1493,11 @@ namespace Onyx
             Invalidate();
         }
 
-        protected override void OnMouseEnter(EventArgs e) { over = true; Aim(1.05f); base.OnMouseEnter(e); }
+        float Swell { get { return Card ? 1.03f : 1.05f; } }
+        protected override void OnMouseEnter(EventArgs e) { over = true; Aim(Swell); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { over = false; Aim(1f); base.OnMouseLeave(e); }
-        protected override void OnMouseDown(MouseEventArgs e) { Aim(0.9f); base.OnMouseDown(e); }
-        protected override void OnMouseUp(MouseEventArgs e) { Aim(over ? 1.05f : 1f); base.OnMouseUp(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { Aim(Card ? 0.95f : 0.9f); base.OnMouseDown(e); }
+        protected override void OnMouseUp(MouseEventArgs e) { Aim(over ? Swell : 1f); base.OnMouseUp(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
 
         protected override void Dispose(bool disposing)
@@ -1385,49 +1506,63 @@ namespace Onyx
             base.Dispose(disposing);
         }
 
-        static System.Drawing.Drawing2D.GraphicsPath Round(RectangleF r, float radius)
-        {
-            System.Drawing.Drawing2D.GraphicsPath p = new System.Drawing.Drawing2D.GraphicsPath();
-            float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
-            p.AddArc(r.X, r.Y, d, d, 180, 90);
-            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
-            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
-            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
-            p.CloseFigure();
-            return p;
-        }
-
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
+            // What is behind (the glass and the window's backdrop) first.
+            InvokePaintBackground(this, e);
             g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            g.Clear(Parent != null ? Parent.BackColor : Theme.Back);
             // Drawn inside a margin, so that it can swell without being cut.
-            float inset = 5f;
+            float inset = 4f;
             float w = (Width - 2 * inset) * scale, h = (Height - 2 * inset) * scale;
             RectangleF r = new RectangleF((Width - w) / 2f, (Height - h) / 2f, w, h);
-            float radius = h / 2f;
+            float radius = Card ? 12f : h / 2f;
             bool on = Enabled;
             if (accent && on && glow > 0.01f)
-                for (int i = 3; i >= 1; i--)
+                for (int i = 4; i >= 1; i--)
                 {
-                    RectangleF halo = RectangleF.Inflate(r, i * 1.6f, i * 1.6f);
-                    using (System.Drawing.Drawing2D.GraphicsPath hp = Round(halo, halo.Height / 2f))
-                    using (SolidBrush hb = new SolidBrush(Color.FromArgb((int)(glow * 38 / i), 255, 255, 255)))
+                    RectangleF halo = RectangleF.Inflate(r, i * 1.5f, i * 1.5f);
+                    using (System.Drawing.Drawing2D.GraphicsPath hp = Theme.Round(halo, halo.Height / 2f))
+                    using (SolidBrush hb = new SolidBrush(Color.FromArgb((int)(glow * 46 / i), Theme.Accent)))
                         g.FillPath(hb, hp);
                 }
-            using (System.Drawing.Drawing2D.GraphicsPath path = Round(r, radius))
+            using (System.Drawing.Drawing2D.GraphicsPath path = Theme.Round(r, radius))
             {
-                Color fill = accent ? (on ? Color.White : Color.FromArgb(90, 90, 94))
-                    : Color.FromArgb(Math.Min(255, 22 + (int)(glow * 26)), Math.Min(255, 22 + (int)(glow * 26)), Math.Min(255, 24 + (int)(glow * 26)));
+                Color fill;
+                if (accent) fill = !on ? Theme.Line3 : Mix(Theme.Accent, Theme.AccentHi, glow);
+                else fill = Color.FromArgb(150 + (int)(glow * 60), Mix(Theme.Panel, Theme.Line2, glow * 0.6f));
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
                 if (!accent)
-                    using (Pen p = new Pen(over && on ? Color.FromArgb(235, 235, 235) : Theme.Line, 1.2f)) g.DrawPath(p, path);
+                {
+                    Color edge = Chosen ? Theme.Text : Mix(Theme.Line2, Theme.Line3, glow);
+                    using (Pen p = new Pen(edge, Chosen ? 1.6f : 1f)) g.DrawPath(p, path);
+                }
             }
-            Color text = !on ? Theme.Dim : accent ? Color.Black : Theme.Text;
+            Color text = !on ? Theme.Dim2 : accent ? Theme.OnAccent : Theme.Text;
             using (Font f = new Font(Font.FontFamily, Font.Size * scale, Font.Style, Font.Unit))
-                TextRenderer.DrawText(g, Text, f, Rectangle.Round(r), text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            {
+                if (Card)
+                {
+                    // Title on top, a dim note under it.
+                    Rectangle top = Rectangle.Round(new RectangleF(r.X + 12, r.Y + 8, r.Width - 16, r.Height / 2f - 4));
+                    Rectangle under = Rectangle.Round(new RectangleF(r.X + 12, r.Y + r.Height / 2f, r.Width - 16, r.Height / 2f - 6));
+                    TextRenderer.DrawText(g, Text, f, top, text, TextFormatFlags.Left | TextFormatFlags.Bottom | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    using (Font small = new Font(Theme.Small.FontFamily, Theme.Small.Size * scale, FontStyle.Regular, Theme.Small.Unit))
+                        TextRenderer.DrawText(g, Note, small, under, Theme.Dim, TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+                    if (Chosen)
+                        using (SolidBrush dot = new SolidBrush(Theme.Accent))
+                            g.FillEllipse(dot, r.Right - 16, r.Y + 11, 6, 6);
+                }
+                else
+                    TextRenderer.DrawText(g, Text, f, Rectangle.Round(r), text, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            }
+        }
+
+        static Color Mix(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb((int)(a.R + (b.R - a.R) * t), (int)(a.G + (b.G - a.G) * t), (int)(a.B + (b.B - a.B) * t));
         }
     }
 
@@ -1443,58 +1578,78 @@ namespace Onyx
         public Label Hint;
         public event Action<Opt> Changed;
 
-        public OptionsPanel(Store store, Card card, bool menu, int width)
+        public OptionsPanel(Store store, Card card, bool menu, int width) : this(store, card, menu, width, 1, false) { }
+
+        // `columns`: the rows laid out in that many columns; `presetAside`: the preset list is not shown here
+        // (the window shows it as cards), though it is still kept and set through [`Pick`].
+        public OptionsPanel(Store store, Card card, bool menu, int width, int columns, bool presetAside)
         {
             this.store = store; this.card = card;
             options = Settings.Options(card);
-            BackColor = Theme.Back;
+            SetStyle(ControlStyles.SupportsTransparentBackColor, true);
+            BackColor = menu ? Theme.Back : Color.Transparent;
             Width = width;
-            int y = 0, labelWidth = 130, tagWidth = menu ? 96 : 0;
+            const int gap = 24, rowHeight = 34;
+            int colWidth = (width - gap * (columns - 1)) / columns;
+            int labelWidth = columns > 1 ? 132 : 130, tagWidth = menu ? 96 : 0;
+            int shown = 0;
+            foreach (Opt o in options) if (!(presetAside && o.Key == "preset")) shown++;
+            int perColumn = (shown + columns - 1) / columns;
+            int row = 0;
             foreach (Opt o in options)
             {
-                Label l = Theme.Label(o.Label, Theme.Body, Theme.Text);
-                l.Location = new Point(0, y + 5);
-                Controls.Add(l);
+                bool aside = presetAside && o.Key == "preset";
+                int col = aside ? 0 : row / perColumn, y = aside ? 0 : (row % perColumn) * rowHeight;
+                int x0 = col * (colWidth + gap);
+                Label l = Theme.Label(o.Label, Theme.Body, Theme.Dim);
+                l.Location = new Point(x0, y + 6);
                 ComboBox c = new ComboBox();
                 c.DropDownStyle = ComboBoxStyle.DropDownList;
                 c.FlatStyle = FlatStyle.Flat;
                 c.BackColor = Theme.Panel; c.ForeColor = Theme.Text; c.Font = Theme.Body;
-                // Drawn by hand: dark rows, the chosen one white, and dark too when the list is off.
+                // Drawn by hand: dark rows, the chosen one sky blue, and dark too when the list is off.
                 c.DrawMode = DrawMode.OwnerDrawFixed;
-                c.ItemHeight = Scaling.Font("Segoe UI", 9.5f).Height + 6;
+                c.ItemHeight = Theme.Body.Height + 7;
                 c.DrawItem += delegate(object sender, DrawItemEventArgs e)
                 {
                     ComboBox box = (ComboBox)sender;
                     bool picked = (e.State & DrawItemState.Selected) != 0 && (e.State & DrawItemState.ComboBoxEdit) == 0;
-                    Color back = picked ? Theme.Text : Theme.Panel;
-                    Color fore = !box.Enabled ? Theme.Dim : picked ? Color.Black : Theme.Text;
+                    Color back = picked ? Theme.Accent : Theme.Panel;
+                    Color fore = !box.Enabled ? Theme.Dim2 : picked ? Theme.OnAccent : Theme.Text;
                     using (SolidBrush b = new SolidBrush(back)) e.Graphics.FillRectangle(b, e.Bounds);
                     if (e.Index >= 0)
-                        TextRenderer.DrawText(e.Graphics, box.Items[e.Index].ToString(), box.Font, new Rectangle(e.Bounds.X + 4, e.Bounds.Y, e.Bounds.Width - 4, e.Bounds.Height), fore,
+                        TextRenderer.DrawText(e.Graphics, box.Items[e.Index].ToString(), box.Font, new Rectangle(e.Bounds.X + 6, e.Bounds.Y, e.Bounds.Width - 6, e.Bounds.Height), fore,
                             TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
                 };
-                c.Location = new Point(labelWidth, y);
-                c.Width = width - labelWidth - tagWidth - (menu ? 10 : 0);
+                c.Location = new Point(x0 + labelWidth, y);
+                c.Width = colWidth - labelWidth - tagWidth - (menu ? 10 : 0);
                 c.Items.AddRange(o.Names);
+                // The open list is as wide as its longest line needs (the closed one ends its text with "...").
+                int widest = c.Width;
+                foreach (string name in o.Names) widest = Math.Max(widest, TextRenderer.MeasureText(name, Theme.Body).Width + 24);
+                c.DropDownWidth = Math.Min(widest, 560);
                 c.Tag = o;
                 c.SelectedIndexChanged += OnPick;
                 c.Enter += delegate(object sender, EventArgs e) { ShowHint((Opt)((ComboBox)sender).Tag); };
-                Controls.Add(c);
                 boxes[o.Key] = c;
+                if (aside) continue;
+                Controls.Add(l);
+                Controls.Add(c);
                 if (menu)
                 {
                     Label tag = Theme.Label(o.Live ? "at once" : "after restart", Theme.Small, o.Live ? Theme.Good : Theme.Accent);
-                    tag.Location = new Point(width - tagWidth, y + 6);
+                    tag.Location = new Point(x0 + colWidth - tagWidth, y + 6);
                     Controls.Add(tag);
                 }
-                y += 32;
+                row++;
             }
+            int bottom = perColumn * rowHeight;
             Hint = new Label();
-            Hint.Font = Theme.Small; Hint.ForeColor = Theme.Dim; Hint.BackColor = Theme.Back;
-            Hint.Location = new Point(0, y + 4);
+            Hint.Font = Theme.Small; Hint.ForeColor = Theme.Dim; Hint.BackColor = menu ? Theme.Back : Color.Transparent;
+            Hint.Location = new Point(0, bottom + 6);
             Hint.Size = new Size(width, 64);
             Controls.Add(Hint);
-            Height = y + 72;
+            Height = bottom + 72;
             Fill();
             foreach (Opt o in options) atStart[o.Key] = store.Get(o.Key, o.Otherwise);
         }
@@ -1542,9 +1697,21 @@ namespace Onyx
             ComboBox c = (ComboBox)sender;
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
-            store.Set(o.Key, o.Values[c.SelectedIndex]);
+            Pick(o, o.Values[c.SelectedIndex]);
+        }
+
+        // Sets `key` to `value` as a pick in its list does (the window's preset cards use it).
+        public void Pick(string key, string value)
+        {
+            Opt o = Array.Find(options, delegate(Opt x) { return x.Key == key; });
+            if (o != null) Pick(o, value);
+        }
+
+        void Pick(Opt o, string value)
+        {
+            store.Set(o.Key, value);
             // A preset sets its lists; a list it sets, changed by hand, makes the choice Custom.
-            if (o.Key == "preset") Settings.ApplyPreset(store, o.Values[c.SelectedIndex] == "auto" ? Settings.PresetFor(card) : o.Values[c.SelectedIndex]);
+            if (o.Key == "preset") Settings.ApplyPreset(store, value == "auto" ? Settings.PresetFor(card) : value);
             else if (Array.IndexOf(Settings.PresetKeys, o.Key) >= 0) store.Set("preset", "custom");
             // Frame generation of AMD's or Lossless Scaling's with DLSS Quality froze the development PC; with Balanced not.
             string fgNow = store.Get("framegen", "0"), dlssNow = store.Get("dlss", "balanced");
@@ -1969,69 +2136,114 @@ namespace Onyx
                     if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
                 }
             }
-            Text = "Onyx 1.0 (based on foxhound 0.8.2)";
+            Text = "Onyx 1.0";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
+            DoubleBuffered = true;
             AutoScaleMode = AutoScaleMode.None;
-            const int w = 600, x = 28;
-            Label head = Theme.Label("ONYX", Theme.Head, Theme.Text);
-            head.Location = new Point(x - 2, 12);
-            Label sub = Theme.Label("Tuned for RTX 30 class cards  ·  based on foxhound  ·  your own copy of the title only", Theme.Small, Theme.Dim);
-            sub.Location = new Point(x + 2, 62);
-            int y = 92;
-            gameBox = PathRow("Game folder", x, y, w, PickGame);
-            y += 34;
-            streamlineBox = PathRow("Streamline folder", x, y, w, PickStreamline);
-            y += 34;
-            cacheBox = PathRow("Cache folder", x, y, w, PickCache);
-            y += 42;
+            // Wide: a side pane (preset, this PC, folders, Play) and the settings beside it, under a top bar.
+            const int W = 1120, H = 640, top = 56, pad = 16, sideW = 336;
+            int mainX = pad + sideW + 16, mainW = W - mainX - pad, paneH = H - top - pad;
+
+            // The top bar.
+            Label brand = Theme.Label("ONYX", Theme.Head, Theme.Text);
+            brand.Location = new Point(pad + 2, 12);
+            Label version = Theme.Label("1.0", Theme.Brand, Theme.Dim);
+            version.Location = new Point(pad + 96, 22);
+            Button keys = Theme.Button("Controls", false);
+            keys.Size = new Size(104, 38); keys.Location = new Point(W - pad - 104 - 84 - 156, 10);
+            keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
+            Button shortcut = Theme.Button("Desktop shortcut", false);
+            shortcut.Size = new Size(152, 38); shortcut.Location = new Point(W - pad - 84 - 152, 10);
+            Button logs = Theme.Button("Logs", false);
+            logs.Size = new Size(80, 38); logs.Location = new Point(W - pad - 80, 10);
+            logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
+
+            // The side pane.
+            GlassPanel side = new GlassPanel();
+            side.Location = new Point(pad, top); side.Size = new Size(sideW, paneH);
+            const int ip = 18;
+            Label presetCap = Theme.Caption("Preset");
+            presetCap.Location = new Point(ip, ip);
+            side.Controls.Add(presetCap);
+            string[] presetKeys = { "auto", "low", "medium", "high" };
+            string[] presetTitles = { "Auto", "Low", "Medium", "High" };
+            string[] presetNotes = { "by this PC: " + Settings.PresetName(Settings.PresetFor(card)), "6-8 GB, laptops", "8-12 GB, RTX 3060", "12 GB and up" };
+            int cardW = (sideW - 2 * ip - 10) / 2;
+            BounceButton[] cards = new BounceButton[4];
+            for (int i = 0; i < 4; i++)
+            {
+                BounceButton b = new BounceButton(false);
+                b.Card = true; b.Text = presetTitles[i]; b.Note = presetNotes[i];
+                b.Font = Theme.Strong;
+                b.Size = new Size(cardW + 8, 66);
+                b.Location = new Point(ip - 4 + (i % 2) * (cardW + 10), ip + 18 + (i / 2) * 68);
+                string key = presetKeys[i];
+                b.Click += delegate { panel.Pick("preset", key); };
+                cards[i] = b;
+                side.Controls.Add(b);
+            }
+            Label pcCap = Theme.Caption("This PC");
+            pcCap.Location = new Point(ip, 186);
+            Label pcText = Theme.Label(card.Gb > 0 ? string.Format("{0}  ·  {1:0.#} GB", card.Name, card.Gb) : "No graphics card found", Theme.Body, Theme.Text);
+            pcText.Location = new Point(ip, 204);
+            Label folderCap = Theme.Caption("Folders");
+            folderCap.Location = new Point(ip, 240);
+            side.Controls.AddRange(new Control[] { pcCap, pcText, folderCap });
+            gameBox = PathRow("Game", side, ip, 258, sideW - 2 * ip, PickGame);
+            streamlineBox = PathRow("Streamline (DLSS)", side, ip, 306, sideW - 2 * ip, PickStreamline);
+            cacheBox = PathRow("Cache", side, ip, 354, sideW - 2 * ip, PickCache);
+            status = new Label();
+            status.Font = Theme.Small; status.ForeColor = Theme.Accent; status.BackColor = Color.Transparent;
+            status.Location = new Point(ip, 408); status.Size = new Size(sideW - 2 * ip, 70);
+            Button play = Theme.Button("Play", true);
+            play.Location = new Point(ip - 4, paneH - ip - 56); play.Size = new Size(sideW - 2 * ip + 8, 60);
+            play.Click += delegate { Play(); };
+            side.Controls.AddRange(new Control[] { status, play });
+            shortcut.Click += delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; };
+
             // (Before the defaults below: whether "resolution" was set tells a new install from an old one.)
             Settings.AtStart(store, card);
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
             if (!store.Has("dlss") && Settings.StreamlineDir(store).Length == 0) FindStreamline();
             // Ultra Performance was offered by 0.8.2.4 and broke the game's picture in play: the saved choice becomes Performance.
             if (store.Get("dlss", "") == "ultraperformance") { store.Set("dlss", "performance"); store.Save(); }
-            panel = new OptionsPanel(store, card, false, w);
-            panel.Location = new Point(x, y);
-            y += panel.Height + 4;
-            Label extraLabel = Theme.Label("Further switches", Theme.Body, Theme.Text);
-            extraLabel.Location = new Point(x, y + 4);
+
+            // The settings pane.
+            GlassPanel main = new GlassPanel();
+            main.Location = new Point(mainX, top); main.Size = new Size(mainW, paneH);
+            Label setCap = Theme.Caption("Settings");
+            setCap.Location = new Point(ip, ip);
+            panel = new OptionsPanel(store, card, false, mainW - 2 * ip, 2, true);
+            panel.Location = new Point(ip, ip + 24);
+            int y = panel.Bottom + 10;
+            Label extraLabel = Theme.Caption("Further switches");
+            extraLabel.Location = new Point(ip, y);
             extraBox = new TextBox();
             extraBox.Multiline = true; extraBox.ScrollBars = ScrollBars.Vertical;
             extraBox.BackColor = Theme.Panel; extraBox.ForeColor = Theme.Text; extraBox.BorderStyle = BorderStyle.FixedSingle;
-            extraBox.Font = Scaling.Font("Consolas", 9f);
-            extraBox.Location = new Point(x + 130, y); extraBox.Size = new Size(w - 130, 50);
+            extraBox.Font = Theme.Make(Theme.MonoFamily, 9f, FontStyle.Regular);
+            extraBox.Location = new Point(ip, y + 20); extraBox.Size = new Size(mainW - 2 * ip, Math.Max(60, paneH - y - 20 - ip));
             extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
             extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (VICTORY_ is put in front). The switches are described in the README and in the code where each is read. They override the lists above."; };
             extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); };
-            y += 60;
-            status = new Label();
-            status.Font = Theme.Small; status.ForeColor = Theme.Accent;
-            status.Location = new Point(x, y); status.Size = new Size(w, 34);
-            y += 38;
-            Button play = Theme.Button("Play", true);
-            play.Location = new Point(x, y); play.Size = new Size(200, 46);
-            Button keys = Theme.Button("Controls", false);
-            keys.Location = new Point(x + 212, y + 3); keys.Width = 104;
-            keys.Click += delegate { using (ControlsForm f = new ControlsForm(false)) f.ShowDialog(this); };
-            play.Click += delegate { Play(); };
-            Button shortcut = Theme.Button("Desktop shortcut", false);
-            shortcut.Location = new Point(x + 324, y + 3); shortcut.Width = 128;
-            shortcut.Click += delegate { status.Text = MakeShortcut() ? "A shortcut to this launcher is on the desktop." : "The shortcut could not be made."; };
-            Button logs = Theme.Button("Logs", false);
-            logs.Location = new Point(x + 460, y + 3); logs.Width = 64;
-            logs.Click += delegate { Directory.CreateDirectory(Store.LogDir); Process.Start("explorer.exe", "\"" + Store.LogDir + "\""); };
-            Button quit = Theme.Button("Close", false);
-            quit.Location = new Point(x + 532, y + 3); quit.Width = 68;
-            quit.Click += delegate { Close(); };
-            // (No "Recommended settings" button: the presets, Auto among them, take its place.)
-            // A thin white rule under the name, the one ornament.
-            Panel rule = new Panel();
-            rule.BackColor = Theme.Text; rule.Location = new Point(x + 2, 52); rule.Size = new Size(46, 3);
-            Controls.AddRange(new Control[] { head, rule, sub, panel, extraLabel, extraBox, status, play, keys, shortcut, logs, quit });
-            ClientSize = new Size(w + 2 * x, y + 62);
+            main.Controls.AddRange(new Control[] { setCap, panel, extraLabel, extraBox });
+
+            // The cards follow the preset, whichever way it changes.
+            Action showPreset = delegate
+            {
+                string now = store.Get("preset", "custom");
+                for (int i = 0; i < 4; i++) { cards[i].Chosen = presetKeys[i] == now; cards[i].Invalidate(); }
+                presetCap.Text = Theme.Caption(now == "custom" ? "Preset  ·  custom" : "Preset").Text;
+            };
+            panel.Changed += delegate { showPreset(); };
+            showPreset();
+
+            Controls.AddRange(new Control[] { brand, version, keys, shortcut, logs, side, main });
+            ClientSize = new Size(W, H);
+            Resize += delegate { Invalidate(); };
             AcceptButton = play;
             watch.Interval = 40;
             watch.Tick += delegate { Watch(); };
@@ -2046,18 +2258,33 @@ namespace Onyx
             panel.Fill();
         }
 
-        TextBox PathRow(string label, int x, int y, int w, Action pick)
+        Bitmap backdrop;
+
+        // The ink and its soft lights behind everything (made again when the size changes).
+        protected override void OnPaintBackground(PaintEventArgs e)
         {
-            Label l = Theme.Label(label, Theme.Body, Theme.Text);
-            l.Location = new Point(x, y + 5);
+            if (backdrop == null || backdrop.Size != ClientSize)
+            {
+                if (backdrop != null) backdrop.Dispose();
+                backdrop = Theme.Backdrop(ClientSize);
+            }
+            e.Graphics.DrawImageUnscaled(backdrop, 0, 0);
+        }
+
+        // A folder: its name small and dim, the path, and a button to change it.
+        TextBox PathRow(string label, Control parent, int x, int y, int w, Action pick)
+        {
+            Label l = Theme.Label(label, Theme.Small, Theme.Dim);
+            l.Location = new Point(x, y);
             TextBox t = new TextBox();
             t.ReadOnly = true; t.BackColor = Theme.Panel; t.ForeColor = Theme.Text; t.BorderStyle = BorderStyle.FixedSingle;
-            t.Font = Theme.Body;
-            t.Location = new Point(x + 130, y + 1); t.Width = w - 130 - 96;
-            Button b = Theme.Button("Change...", false);
-            b.Location = new Point(x + w - 88, y - 1); b.Size = new Size(88, 28);
+            t.Font = Theme.Small;
+            t.Location = new Point(x, y + 18); t.Width = w - 84;
+            Button b = Theme.Button("Change", false);
+            b.Font = Theme.Make(Theme.DisplayFamily, 8.5f, FontStyle.Bold);
+            b.Location = new Point(x + w - 78, y + 12); b.Size = new Size(80, 34);
             b.Click += delegate { pick(); };
-            Controls.AddRange(new Control[] { l, t, b });
+            parent.Controls.AddRange(new Control[] { l, t, b });
             return t;
         }
 
