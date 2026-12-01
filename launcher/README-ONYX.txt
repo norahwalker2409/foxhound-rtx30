@@ -11,6 +11,8 @@ Tested on one PC: RTX 3060 12 GB, Core i5-13500, 32 GB of RAM, Windows 11.
 
 Presets (launcher, first list)
 ------------------------------
+Auto    a new install starts here: the preset that suits the graphics
+        card found, chosen again at every start.
 Low     6-8 GB cards, laptops, 16 GB of RAM: Series S profile, DLSS
         Performance (model E), smaller textures under 8.5 GB, 30 fps.
 Medium  8-12 GB cards (RTX 3060 class): Series S profile, DLSS Quality
@@ -19,8 +21,9 @@ High    12 GB and more (RTX 4070 class and up): Series X profile at 1440p,
         DLSS Balanced, up to 60 fps.
 Custom  the lists one by one, as before.
 
-Every preset renders real frames only: Frame Generation is off. The hint
-under the lists names the preset that suits your card.
+Presets do not change Frame Generation: it stays as you set it. On RTX
+20/30 with MFG Unlocker beside victory.exe a new install starts with DLSS
+3x; set it to Off to see the rendered frame rate.
 
 How fast (RTX 3060 12 GB, Medium)
 ---------------------------------

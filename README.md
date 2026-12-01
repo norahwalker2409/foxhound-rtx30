@@ -11,8 +11,9 @@ laptop card and 16 GB of RAM are the next to try).
 
 ## What Onyx changes
 
-- **Presets in the launcher: Low, Medium, High** (or Custom). Each sets only settings that ran in play on the test
-  PC. The launcher's hint names the one that suits the card.
+- **Presets in the launcher: Auto, Low, Medium, High** (or Custom). Each sets only settings that ran in play on the
+  test PC. **Auto** (where a new install starts) looks at the graphics card at every start and takes the preset
+  that suits it, so a copy moved to another PC follows that PC; settings taken over from foxhound stay Custom.
 
   | Preset | For | Settings |
   |---|---|---|
@@ -20,8 +21,9 @@ laptop card and 16 GB of RAM are the next to try).
   | Medium | 8-12 GB cards (RTX 3060 class) | Series S profile, DLSS Quality with model K, the title's 30 fps |
   | High | 12 GB and more (RTX 4070 class and up) | Series X profile at 1440p, DLSS Balanced, up to 60 fps |
 
-- **Rendered frames first.** Frame generation is off in every preset. It stays available for those who want it:
-  AMD FSR 3 2x, Lossless Scaling, and on RTX 20/30 DLSS 2x or **3x through MFG Unlocker** (third party, below).
+- **Frame generation stays as you set it:** presets do not change it. On RTX 20/30 with MFG Unlocker beside
+  `victory.exe` (third party, below) a new install starts with **DLSS 3x**; also offered: DLSS 2x, AMD FSR 3 2x,
+  Lossless Scaling. Turn it off to see the rendered frame rate.
 - **No keep-awake loop on cards that are the limit:** on the RTX 3060 frames were 2-3 ms shorter without it, and
   the card draws less power.
 - **Aliased textures copied texture to texture** (after ProjectLeonida/mandy), checked bit for bit on the card.
@@ -54,8 +56,8 @@ Performance against Quality), and the title's own settings file does not change 
 1. Download the release zip and unpack it, for example to `D:\Onyx`.
 2. Start `Onyx.exe` and choose the folder of your own copy of the title (version 1.0.2.1).
 3. NVIDIA cards: set the folder of NVIDIA's Streamline SDK (`bin\x64`) for DLSS.
-4. Pick a preset and press Play. The first start translates the title's shaders (minutes; much longer if no
-   earlier foxhound build has filled the cache on this PC).
+4. Leave the preset on Auto (or pick one) and press Play. The first start translates the title's shaders
+   (minutes; much longer if no earlier foxhound build has filled the cache on this PC).
 
 Everything else (requirements, keys, switches) is as in foxhound's README below.
 

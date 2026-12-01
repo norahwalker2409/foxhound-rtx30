@@ -573,14 +573,15 @@ namespace Onyx
             string cardText = card.Gb > 0 ? string.Format("{0}, {1:0.#} GB", card.Name, card.Gb) : "not found";
             return new Opt[] {
                 new Opt("preset", "Preset", false, "custom",
-                    new string[] { "custom", "low", "medium", "high" },
-                    new string[] { "Custom (the settings below as you set them)", "Low: 6-8 GB cards and laptops, 16 GB of RAM", "Medium: 8-12 GB cards (RTX 3060 class)", "High: 12 GB and more (RTX 4070 class and up)" },
-                    "Sets the lists below at once; change any of them afterwards and the preset becomes Custom. Every preset renders real frames only (Frame Generation off: turn it on yourself if you want it). " +
+                    new string[] { "auto", "custom", "low", "medium", "high" },
+                    new string[] { "Auto: by this PC (" + Settings.PresetName(Settings.PresetFor(card)) + " here)", "Custom (the settings below as you set them)", "Low: 6-8 GB cards and laptops, 16 GB of RAM", "Medium: 8-12 GB cards (RTX 3060 class)", "High: 12 GB and more (RTX 4070 class and up)" },
+                    "Sets the lists below at once; change any of them afterwards and the preset becomes Custom. Auto picks Low, Medium or High by the graphics card found, at every start (so a copy moved to another PC follows it); a new install starts on Auto. " +
+                    "No preset changes Frame Generation: it stays as you set it (on RTX 20 and 30 with MFG Unlocker beside victory.exe a new install starts with DLSS 3x). " +
                     "Low: the Series S profile, DLSS Performance with its lightest network (E), smaller textures on cards under 8.5 GB, the title's own 30 fps. " +
                     "Medium: the Series S profile, DLSS Quality with the sharp network (K), the title's own 30 fps (an RTX 3060 12 GB renders 13-16 frames a second in the busiest streets and 26-28 in quiet places with it, measured 2026-12-02). " +
                     "High: the Series X profile at 1440p, DLSS Balanced, frame rate up to 60. " +
                     "No preset changes how many objects the game draws, which is what limits these cards most: Low saves the card's memory more than it adds frames. " +
-                    "For this card (" + cardText + "): " + Settings.PresetFor(card).Substring(0, 1).ToUpperInvariant() + Settings.PresetFor(card).Substring(1) + "."),
+                    "For this card (" + cardText + "): " + Settings.PresetName(Settings.PresetFor(card)) + "."),
                 new Opt("resolution", "Resolution", false, "1440",
                     new string[] { "1080", "1440", "4k" },
                     new string[] { "1080p class: Series S profile (lightest)", "1440p: Series X profile (tested)", "4K: Series X profile" },
@@ -749,14 +750,14 @@ namespace Onyx
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
 
         // The lists a preset sets (the "preset" option).
-        public static readonly string[] PresetKeys = { "resolution", "dlss", "dlss_model", "framegen", "texture_limit", "textures", "fps", "water" };
+        public static readonly string[] PresetKeys = { "resolution", "dlss", "dlss_model", "texture_limit", "textures", "fps", "water" };
 
-        // Sets the lists of `preset` (low, medium, high; custom sets nothing). Only settings that ran on the RTX 3060
-        // test PC in play: Low is the Series S profile with DLSS Performance and network E (2026-12-01), Medium the
-        // same profile with DLSS Quality and K (the test PC's settings, 2026-12-01 and 02), High the Series X profile
-        // at 1440p with DLSS Balanced (the tested setup of the layer this grew from; also run on the RTX 3060). The
-        // texture size stays Auto: smaller textures on cards under 8.5 GB only. Frame generation off in all three:
-        // rendered frames first.
+        // Sets the lists of `preset` (low, medium, high; custom and auto, which the caller resolves, set nothing).
+        // Only settings that ran on the RTX 3060 test PC in play: Low is the Series S profile with DLSS Performance
+        // and network E (2026-12-01), Medium the same profile with DLSS Quality and K (the test PC's settings,
+        // 2026-12-01 and 02), High the Series X profile at 1440p with DLSS Balanced (the tested setup of the layer
+        // this grew from; also run on the RTX 3060). The texture size stays Auto: smaller textures on cards under
+        // 8.5 GB only. Frame generation is left as the player set it.
         public static void ApplyPreset(Store s, string preset)
         {
             string[] v;
@@ -768,7 +769,6 @@ namespace Onyx
             s.Set("dlss", v[1]);
             s.Set("dlss_model", v[2]);
             s.Set("fps", v[3]);
-            s.Set("framegen", "0");
             s.Set("texture_limit", "auto");
             s.Set("textures", "auto");
             s.Set("water", "light");
@@ -782,6 +782,24 @@ namespace Onyx
             if (card.Gb < 8.5) return "low";
             if (card.Light || card.Gb < 11.5) return "medium";
             return "high";
+        }
+
+        public static string PresetName(string preset)
+        {
+            return preset.Length == 0 ? preset : preset.Substring(0, 1).ToUpperInvariant() + preset.Substring(1);
+        }
+
+        // At every start, before the lists are shown: a new install follows the PC (Auto) and settings taken over from
+        // foxhound or set by hand stay as they are (Custom); Auto sets the lists of the preset that suits the card
+        // found, so a copy moved to another PC follows that one. Frame generation, where nothing was chosen yet: DLSS
+        // 3x through MFG Unlocker on RTX 20 and 30 when its file is beside victory.exe (the player's choice for this
+        // fork: 10-14 rendered and 33-42 shown frames a second on the RTX 3060 in the city, 2026-12-02).
+        public static void AtStart(Store s, Card card)
+        {
+            if (!s.Has("preset")) s.Set("preset", s.Has("resolution") ? "custom" : "auto");
+            if (s.Get("preset", "custom") == "auto") ApplyPreset(s, PresetFor(card));
+            if (!s.Has("framegen") && card.RtxSeries >= 20 && !card.DlssFrameGen && UnlockerThere()) s.Set("framegen", "unlocker3");
+            s.Save();
         }
 
         public static readonly string CaptureDir = Path.Combine(Store.Dir, "captures");
@@ -1200,6 +1218,8 @@ namespace Onyx
                     "Recommended settings", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
                 return false;
             foreach (KeyValuePair<string, string> pick in picks) store.Set(pick.Key, pick.Value);
+            // (Lists set one by one: no preset of Onyx's any more, or Auto would set its own at the next start.)
+            store.Set("preset", "custom");
             store.Save();
             return true;
         }
@@ -1398,7 +1418,7 @@ namespace Onyx
             if (c.SelectedIndex < 0) return;
             store.Set(o.Key, o.Values[c.SelectedIndex]);
             // A preset sets its lists; a list it sets, changed by hand, makes the choice Custom.
-            if (o.Key == "preset") Settings.ApplyPreset(store, o.Values[c.SelectedIndex]);
+            if (o.Key == "preset") Settings.ApplyPreset(store, o.Values[c.SelectedIndex] == "auto" ? Settings.PresetFor(card) : o.Values[c.SelectedIndex]);
             else if (Array.IndexOf(Settings.PresetKeys, o.Key) >= 0) store.Set("preset", "custom");
             // Frame generation of AMD's or Lossless Scaling's with DLSS Quality froze the development PC; with Balanced not.
             string fgNow = store.Get("framegen", "0"), dlssNow = store.Get("dlss", "balanced");
@@ -1841,6 +1861,8 @@ namespace Onyx
             y += 34;
             cacheBox = PathRow("Cache folder", x, y, w, PickCache);
             y += 42;
+            // (Before the defaults below: whether "resolution" was set tells a new install from an old one.)
+            Settings.AtStart(store, card);
             if (!store.Has("resolution") && card.Gb > 0 && card.Gb < 11) store.Set("resolution", "1080");
             if (!store.Has("dlss") && Settings.StreamlineDir(store).Length == 0) FindStreamline();
             // Ultra Performance was offered by 0.8.2.4 and broke the game's picture in play: the saved choice becomes Performance.
@@ -1947,8 +1969,8 @@ namespace Onyx
                 store.Save();
             }
             // Once, at the first start that has a game folder: this PC is looked at and settings are proposed
-            // (not when a shortcut starts the game at once).
-            if (!playAtOnce && store.Get("recommended_asked", "0") != "1" && File.Exists(store.Get("game_exe", "")))
+            // (not when a shortcut starts the game at once, nor with the preset Auto, which follows the PC already).
+            if (!playAtOnce && store.Get("recommended_asked", "0") != "1" && store.Get("preset", "custom") != "auto" && File.Exists(store.Get("game_exe", "")))
             {
                 store.Set("recommended_asked", "1");
                 store.Save();

@@ -120,9 +120,11 @@ player found it fine to play.
 
 The fork's launcher renamed and reworked as **Onyx** (`Onyx.exe`, settings in
 `%LOCALAPPDATA%\onyx`, taken over from `%LOCALAPPDATA%\foxhound` at the first start; caches and saves
-stay in `%LOCALAPPDATA%\victory`): presets Low / Medium / High / Custom (`Settings.ApplyPreset`,
-`PresetFor`), "DLSS 3x through MFG Unlocker" on RTX 20/30 (`framegen=unlocker3`), frame generation off
-in every preset. Package: `target\onyx-windows-x64` (`scripts\build-launcher.ps1 -Package`).
+stay in `%LOCALAPPDATA%\victory`): presets Auto / Low / Medium / High / Custom (`Settings.ApplyPreset`,
+`PresetFor`, `AtStart`: a new install starts on Auto, which takes the card's preset at every start;
+settings taken over stay Custom), "DLSS 3x through MFG Unlocker" on RTX 20/30 (`framegen=unlocker3`,
+the default of a new install where the unlocker's file is found). Presets leave frame generation as
+the player set it. Package: `target\onyx-windows-x64` (`scripts\build-launcher.ps1 -Package`).
 
 ## Settings used on the test PC (launcher)
 
