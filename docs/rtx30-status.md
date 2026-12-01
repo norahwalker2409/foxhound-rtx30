@@ -8,10 +8,9 @@ Work branch: `rtx30` (11 commits on top of 7281175). Detailed measurements:
 ## Where things are
 
 - Source: this repository, branch `rtx30` (upstream `main` = 7281175 plus the commits of this fork).
-- Ready-made builds: the [Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases) page.
-  Stable: `v0.8.2.6-rtx30` (launcher 0.8.2.6 + victory.exe, played on the RTX 3060 test PC).
-  Test: `v0.8.2.7-rtx30-test` (pre-release, **not tested in play**): texture size limit and
-  DLSS frame generation through MFG Unlocker, see `docs/rtx30-lowmem.md`.
+- Ready-made builds: the [Releases](https://github.com/norahwalker2409/onyx/releases) page of the
+  repository, renamed `onyx` on 2026-12-02: **Onyx 1.0** (`v1.0.0`). The earlier releases
+  (`v0.8.2.6-rtx30`, `v0.8.2.7-rtx30-test`) were removed then; their tags stay.
 - CI: `.github/workflows/rtx30-build.yml` runs clippy (release and diagnostics), all workspace
   tests and the package on every push to `rtx30` and `rtx30-*`; the package is the run's
   artifact (`gh run download <run> -n foxhound-rtx30-windows-x64`). Releases are made from it

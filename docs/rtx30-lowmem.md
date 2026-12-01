@@ -2,7 +2,7 @@
 
 > [!WARNING]
 > Everything on this page is **untested in play**. The code builds and its unit tests pass; nobody has run the
-> game with it yet. The stable release is `v0.8.2.6-rtx30`.
+> game with it yet. (Superseded: the current release is Onyx 1.0, `v1.0.0`.)
 
 The target is a PC like an RTX 3060 Laptop GPU with 6 GB of video memory, a Ryzen 7 4800H and 16 GB of RAM. The
 stable build was tuned on an RTX 3060 desktop card with 12 GB and 32 GB of RAM, where the card is the limit:
