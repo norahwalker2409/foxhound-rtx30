@@ -8,13 +8,19 @@ Work branch: `rtx30` (11 commits on top of 7281175). Detailed measurements:
 ## Where things are
 
 - Source: this repository, branch `rtx30` (upstream `main` = 7281175 plus the commits of this fork).
-- Ready-made build: the [Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases) page
-  (`foxhound-rtx30-v0.8.2.6-windows-x64.zip`: launcher 0.8.2.6 + victory.exe).
+- Ready-made builds: the [Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases) page.
+  Stable: `v0.8.2.6-rtx30` (launcher 0.8.2.6 + victory.exe, played on the RTX 3060 test PC).
+  Test: `v0.8.2.7-rtx30-test` (pre-release, **not tested in play**): texture size limit and
+  DLSS frame generation through MFG Unlocker, see `docs/rtx30-lowmem.md`.
+- CI: `.github/workflows/rtx30-build.yml` runs clippy (release and diagnostics), all workspace
+  tests and the package on every push to `rtx30` and `rtx30-*`; the package is the run's
+  artifact (`gh run download <run> -n foxhound-rtx30-windows-x64`). Releases are made from it
+  by hand. Useful where no Rust toolchain is installed.
 - Log analysis scripts used for the measurements: `tools/rtx30/*.ps1` (see *Measuring*).
-- Optional, third party: MFG Unlocker v1.7.2 by dashdogy (unsigned, not shipped here):
-  https://github.com/dashdogy/MFG-Unlocker. To use it: put its `winmm.dll` beside victory.exe
-  with its `.ini`/`.json`, set Frame Generation Off in the launcher and add `FRAMEGEN=1` to
-  Further switches.
+- Optional, third party: MFG Unlocker v1.7.2 by dashdogy (MIT, unsigned, not shipped here):
+  https://github.com/dashdogy/MFG-Unlocker. Its `MFGUnlocker.dll` renamed `winmm.dll` beside
+  victory.exe; launcher 0.8.2.7 offers "DLSS 2x through MFG Unlocker" on RTX 20/30 when it
+  finds it (0.8.2.6: Frame Generation Off and `FRAMEGEN=1` in Further switches).
 
 ## Build (Windows)
 
@@ -26,7 +32,7 @@ Needs VS Build Tools 2022 (VCTools), Git, rustup (toolchain from `rust-toolchain
   (output `target\diag\victory.exe`, install it as `victory-diag.exe` beside the launcher).
 - If the path has a space in it, pass flags through `CARGO_ENCODED_RUSTFLAGS`
   (0x1f-separated), not `RUSTFLAGS` (the build script already does).
-- Tests: `cargo test --locked -p victory-gpu --lib` (473 pass, 37 ignored).
+- Tests: `cargo test --locked -p victory-gpu --lib` (476 pass, 37 ignored, on the CI runner).
 
 **Translator fingerprint:** `crates/victory-gpu/build.rs` hashes `crates/victory-shader/**`,
 `crates/victory-gpu/src/shader_cache.rs`, `Cargo.lock`, `rust-toolchain.toml`. Builds of this
@@ -108,9 +114,29 @@ JOIN_PARTS=1 (expect ~8-10 % more now), ~22-27 shown with FSR 3 FG. The card is 
   `%LOCALAPPDATA%\foxhound\launcher.ini` (the launcher rewrites it on Play and on close, so
   edit it only while the launcher is closed).
 
+## Test build 0.8.2.7 (2026-12-01, not tested in play)
+
+For 6-8 GB cards and 16 GB of RAM (the next test machine: RTX 3060 Laptop 6 GB, Ryzen 7 4800H,
+16 GB, Windows page file 15 GB at the time). Details: `docs/rtx30-lowmem.md`.
+
+| Change | Where | Default |
+|---|---|---|
+| Texture size limit: large BC textures the title fills get host copies from a later level (`HostTexture::base`, as held levels), never grown back | `resource.rs` `size_limit`, `limit_base`, `hosted`, `want_level`, `placed_bytes_from` | off in the layer; launcher "Texture size" Auto: 1024 under 6.5 GB, 2048 under 8.5 GB |
+| Copies, read-backs, resolves and alias copies with host copies that start at a later level: mapped or level by level | `list.rs`, `texture.rs` `alias` | always (also fixes held-level copies) |
+| Array and cube views shifted for such copies | `descriptor/host.rs` `from_base` | always |
+| Launcher 0.8.2.7: "Texture size", "DLSS 2x through MFG Unlocker" (RTX 20/30, file found by version info), laptop and 16 GB notes, test-build warning | `launcher/Launcher.cs` | |
+
+To check first on the 6 GB laptop: that it starts and the world shows with Texture size Auto;
+then Full vs Auto at one spot (frame rate, "Dedicated GPU memory", faces and ground up close,
+the log line "texture size limit ... host copies without their largest levels"); then FSR 3 vs
+DLSS through MFG Unlocker (memory may not fit on 6 GB).
+
 ## Suggested next steps
 
-1. Re-measure normal play with JOIN_PARTS=1 (FSR 3 FG vs DLSS FG via the unlocker).
-2. Mesh real counts (finding 2), as an A/B-able translation if possible.
-3. Try `VICTORY_SPLIT_SUBMIT` against the card idle.
-4. Black-texture mitigation (finding 4), starting with the unused slot range.
+1. Test 0.8.2.7 on the 6 GB laptop (above); if the limit works, measure 2048 vs 1024.
+2. Re-measure normal play with JOIN_PARTS=1 (FSR 3 FG vs DLSS FG via the unlocker).
+3. Mesh real counts (finding 2), as an A/B-able translation if possible.
+4. Try `VICTORY_SPLIT_SUBMIT` against the card idle.
+5. Black-texture mitigation (finding 4), starting with the unused slot range.
+6. XeSS frame generation in the layer (Intel XeSS SDK 3, needs XeLL too), only if MFG Unlocker's
+   XeSS mode looks better than FSR 3 on these cards; MRSEEO/VIctory-Intel-Arc has a start.
