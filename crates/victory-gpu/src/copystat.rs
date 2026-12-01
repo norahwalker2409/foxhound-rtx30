@@ -428,7 +428,7 @@ pub(crate) fn barrier_shape(shape: [u32; 7], orders: bool) {
     *said = now;
     let mut all: Vec<([u32; 7], (u64, bool))> = map.drain().collect();
     drop(shapes);
-    all.sort_by(|a, b| b.1.0.cmp(&a.1.0));
+    all.sort_by_key(|a| std::cmp::Reverse(a.1.0));
     let total: u64 = all.iter().map(|(_, (n, _))| n).sum();
     let plain: u64 = all.iter().filter(|(_, (_, o))| !o).map(|(_, (n, _))| n).sum();
     tracing::info!(
