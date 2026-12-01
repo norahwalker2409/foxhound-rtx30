@@ -742,6 +742,11 @@ namespace Foxhound
             // i5-13500 in the city, VICTORY_AB 20 s phases (2026-12-01): frames 8 % shorter on average, the median
             // 10 % shorter, with one part at a time; the slowest tenth 4 % longer.
             if (card.Light) env["VICTORY_JOIN_PARTS"] = "1";
+            // There the card is also busy nearly all of the frame, and the loop that keeps its clocks up (Base) only
+            // takes wave slots and power: RTX 3060, VICTORY_AB 20 s phases standing (2026-12-02), frames 2-3 ms
+            // longer with it once the scene had settled (medians 61.2 -> 64.3 and 62.3 -> 64.2 ms); after
+            // ProjectLeonida/mandy, which measured 2.1 ms (+-0.3) on an RTX 4060 Ti busy 86-99 % of the time.
+            if (card.Light) env.Remove("VICTORY_CARD_AWAKE");
             string res = s.Get("resolution", "1440");
             if (res == "1440") env["VICTORY_NATIVE_1440P"] = "1";
             string dlss = s.Get("dlss", "balanced");

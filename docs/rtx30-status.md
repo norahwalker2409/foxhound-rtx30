@@ -83,6 +83,13 @@ Taken from it:
 |---|---|---|
 | Aliased views (R32_UINT written, read as R9G9B9E5) copied texture to texture, not through a buffer (mandy `LEONIDA_ALIAS_DIRECT`: the frame -2.6 ms there); checked bit for bit on the RTX 3060 (`alias_direct_tests`) | `texture.rs` `alias`, `direct_pair` | on (`VICTORY_ALIAS_DIRECT=0` off; A/B-able) |
 | `VICTORY_CARD_AWAKE` switchable by `VICTORY_AB` (mandy: +2.1 ms a frame with it on a card busy 86-99 %) | `host/awake.rs` | as the launcher sets it |
+| Launcher: no keep-awake loop on light cards (RTX 3060, A/B 2026-12-02: frames 2-3 ms longer with it once the scene settled, 61.2 -> 64.3 and 62.3 -> 64.2 ms medians) | `launcher/Launcher.cs` | on light cards |
+
+A/B of 2026-12-02 (`VICTORY_ALIAS_DIRECT`, `VICTORY_CARD_AWAKE`, 20 s, 10 phases in the world,
+7,800-8,700 draws): all 59 aliased views of the place were direct pairs; texture to texture
+against through the buffer -4.0 and -10.2 ms while the scene settled, then +1.1, -0.1, -0.1:
+no difference to tell here (its 1-2 ms are under the scene's swings), no fault, so it stays on
+(it also needs no buffer per view).
 
 **The title's own settings file:** `%LOCALAPPDATA%\victory\data\7952987A\storage\settings\settings.xml`
 (profile 1; `data-profile<n>` for the others), `rage__fwSystemSettingsCollection`: `lodScale`,
@@ -92,8 +99,13 @@ console defaults when it exits by itself. On the test PC profile 1 held the Seri
 (grassLod 1.0, vehicleHDCount 2, decorationResolutionShift 0, alpha-tinted shadows) while the
 layer ran the Series S profile, whose own defaults (profile 4's file) are lighter. mandy
 measured a lighter set on Series X without gain; aki-runtime reported the card's wait 50-69 ->
-about 10 ms on Series S. Being measured on the RTX 3060 (the original kept as
-`settings.xml.original`).
+about 10 ms on Series S. On the RTX 3060 (the original kept as `settings.xml.original`), the
+lighter set written into the Series X file (`lodScale` 0.6, `grassLod` 0.3, `motionBlur` false
+and four more) did nothing: the motion blur programs (`CS_MotionBlurDownSampleWithVBD`
+51e19585b4753814, `PS_MotionBlurLowRes` c19a0b6c544d5e78) were bound in the first world frame as
+before, and the draws were 7,800-8,700 a frame. Next: the same set over the file the title writes
+on Series S (profile 4's, "Xbox Series S"), in case the title keeps only a file of its own
+console; the first-bind lines of those programs say whether it was read.
 
 ## Settings used on the test PC (launcher)
 
