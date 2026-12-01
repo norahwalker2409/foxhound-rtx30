@@ -21,9 +21,9 @@ laptop card and 16 GB of RAM are the next to try).
   | Medium | 8-12 GB cards (RTX 3060 class) | Series S profile, DLSS Quality with model K, the title's 30 fps |
   | High | 12 GB and more (RTX 4070 class and up) | Series X profile at 1440p, DLSS Balanced, up to 60 fps |
 
-- **Frame generation stays as you set it:** presets do not change it. On RTX 20/30 with MFG Unlocker beside
-  `victory.exe` (third party, below) a new install starts with **DLSS 3x**; also offered: DLSS 2x, AMD FSR 3 2x,
-  Lossless Scaling. Turn it off to see the rendered frame rate.
+- **DLSS frame generation on RTX 20/30, 3x by default:** the release zip carries MFG Unlocker (third party,
+  below) as `winmm.dll`, so a new install on these cards starts with **DLSS 3x**. Presets do not change frame
+  generation; also offered: DLSS 2x, AMD FSR 3 2x, Lossless Scaling, Off (to see the rendered frame rate).
 - **No keep-awake loop on cards that are the limit:** on the RTX 3060 frames were 2-3 ms shorter without it, and
   the card draws less power.
 - **Aliased textures copied texture to texture** (after ProjectLeonida/mandy), checked bit for bit on the card.
@@ -61,10 +61,12 @@ Performance against Quality), and the title's own settings file does not change 
 
 Everything else (requirements, keys, switches) is as in foxhound's README below.
 
-**Optional, third party: MFG Unlocker** by dashdogy ([github.com/dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker),
-MIT, not signed, not shipped here): rename its `MFGUnlocker.dll` to `winmm.dll`, put it beside `victory.exe`, and
-choose "DLSS 2x/3x through MFG Unlocker" under Frame Generation (DLSS on). Generated frames look smoother but do
-not make the game respond faster, and at these frame rates they show artefacts in fast camera turns.
+**Included, third party: MFG Unlocker** v1.7.2 by dashdogy ([github.com/dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker),
+MIT, not signed, not ours): the release zip's `winmm.dll` is its `MFGUnlocker.dll` as published (SHA-256
+`a9b1c017…f28f`, from its release `MFGUnlocker-v1.7.2.zip`), with its licence in `MFG-Unlocker-LICENSE.txt`. It
+lets DLSS frame generation run on RTX 20/30 (DLSS on). Delete `winmm.dll` to go without it. Generated frames look
+smoother but do not make the game respond faster, and at these frame rates they show artefacts in fast camera
+turns. On RTX 40/50 the cards' own DLSS frame generation is used; the file does nothing there.
 
 Known: black textures on NVIDIA in some places (upstream issue #105) are not fixed here.
 
@@ -76,9 +78,9 @@ Known: black textures on NVIDIA in some places (upstream issue #105) are not fix
   measurements on NVIDIA cards, which settled what not to try.
 - [Lanza17/VIctory-GTX1060-ES](https://github.com/Lanza17/VIctory-GTX1060-ES) (from ToLIManl/VIctory-Hydra and
   HSgod's ps5-fpsunlocker-gta6): the title's code sites behind `SHADOW_RES` and `LOW_VOLUMETRIC`.
-- MFG Unlocker by dashdogy: optional, used as it is, not shipped.
+- [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) by dashdogy (MIT): shipped unmodified as `winmm.dll`.
 
-Onyx's own commits are on the `rtx30` branch; its earlier builds were published as `foxhound-rtx30`.
+Onyx's own commits are on the `rtx30` branch; its earlier builds were published under the name `foxhound-rtx30`.
 
 ---
 

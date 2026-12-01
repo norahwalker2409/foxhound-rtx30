@@ -4,7 +4,8 @@
 #   .\scripts\build-launcher.ps1 -Package     also builds victory.exe (profile dist: one optimized unit, x86-64-v3; without this PC's paths in it)
 #                                             and puts both, a README.txt and the licence into
 #                                             target\onyx-windows-x64 and its .zip
-param([switch]$Package)
+#   -Unlocker <MFGUnlocker-v1.7.2.zip>        also puts MFG Unlocker (dashdogy, MIT) in as winmm.dll, with its licence
+param([switch]$Package, [string]$Unlocker)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -32,9 +33,13 @@ if ($Package) {
     New-Item -ItemType Directory -Force $dir | Out-Null
     Copy-Item $exe, $victory $dir
     Copy-Item (Join-Path $repo 'launcher\README.txt') $dir
-    # Onyx's own notes (presets, what it changes against foxhound).
-    $rtx30 = Join-Path $repo 'launcher\README-ONYX.txt'
-    if (Test-Path $rtx30) { Copy-Item $rtx30 $dir }
+    # MFG Unlocker (third party, MIT): its release zip as published, its DLL under the name a program loads early.
+    if ($Unlocker) {
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $Unlocker))
+        try { [IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('MFGUnlocker.dll'), (Join-Path $dir 'winmm.dll'), $true) } finally { $z.Dispose() }
+        Copy-Item (Join-Path $repo 'launcher\MFG-Unlocker-LICENSE.txt') $dir
+    }
     Copy-Item (Join-Path $repo 'LICENSE') $dir
     # Windows-10-Patch: the Agility SDK runtime beside victory.exe (see apps\victory\src\agility.rs)
     $agility = Join-Path $repo 'agility\D3D12'
