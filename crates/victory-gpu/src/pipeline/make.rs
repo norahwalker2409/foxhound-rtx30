@@ -74,9 +74,39 @@ fn leave_out() -> &'static [String] {
     })
 }
 
+/// Names of passes left out for the whole run (`VICTORY_SKIP_NAMES=<name>[,..]`):
+/// a pipeline any of whose shader containers holds one of them gets no host
+/// pipeline (after Lanza17/VIctory-GTX1060-ES). The groups of `super::cut`
+/// do the same while the title runs.
+fn skip_names() -> &'static [String] {
+    static NAMES: OnceLock<Vec<String>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let names: Vec<String> = std::env::var("VICTORY_SKIP_NAMES")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|s| s.len() >= 4)
+            .map(str::to_owned)
+            .collect();
+        if !names.is_empty() {
+            tracing::info!(names = names.len(), "passes left out by their names (VICTORY_SKIP_NAMES)");
+        }
+        names
+    })
+}
+
 fn left_out(shaders: &[Arc<Shader>]) -> Option<&'static str> {
     if !leave_out().is_empty() && shaders.iter().any(|s| leave_out().contains(&s.hash)) {
         return Some("named in VICTORY_LEAVE_OUT, left out");
+    }
+    if !skip_names().is_empty()
+        && shaders.iter().any(|s| {
+            skip_names()
+                .iter()
+                .any(|n| s.container.windows(n.len()).any(|w| w == n.as_bytes()))
+        })
+    {
+        return Some("named in VICTORY_SKIP_NAMES, left out");
     }
     static SKIP_RT_RESOLVE: OnceLock<bool> = OnceLock::new();
     let skip_rt = *SKIP_RT_RESOLVE.get_or_init(|| {

@@ -394,6 +394,9 @@ pub(crate) struct HostPipeline {
     pub(crate) rects: bool,
     /// Its shaders, for reports of slow submissions.
     pub(crate) name: String,
+    /// The groups of passes the player may cut that it is in
+    /// (`super::cut`); 0: none.
+    pub(crate) cut: u8,
     /// Its depth, stencil, cull and blend state in short, for the frame
     /// listing (empty for compute).
     #[cfg_attr(not(feature = "diagnostics"), allow(dead_code))]
@@ -644,6 +647,7 @@ impl HostPipeline {
                 root,
                 stages: bound,
                 name: format!("{shaders:?}"),
+                cut: super::cut::groups(shaders),
                 slots: 0,
                 inputs: Vec::new(),
                 rects: false,
@@ -697,6 +701,7 @@ impl HostPipeline {
                 root,
                 stages: bound,
                 name: format!("{shaders:?}"),
+                cut: super::cut::groups(shaders),
                 slots: 0,
                 inputs: Vec::new(),
                 rects: false,
@@ -813,6 +818,7 @@ impl HostPipeline {
             root,
             stages: bound,
             name: format!("{shaders:?}"),
+            cut: super::cut::groups(shaders),
             slots: g.slots(),
             inputs: g.elements(),
             rects: rect_gs.is_some(),

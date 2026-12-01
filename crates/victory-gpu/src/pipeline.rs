@@ -123,6 +123,22 @@ fn shader(stage: &'static str, bytes: &[u8]) -> Arc<Shader> {
         .clone()
 }
 
+#[cfg(test)]
+impl Shader {
+    /// A shader of `stage` with `container` as its bytes, not shared.
+    pub(crate) fn for_test(stage: &'static str, container: Vec<u8>) -> Shader {
+        Shader {
+            stage,
+            hash: String::new(),
+            container,
+            #[cfg(windows)]
+            ambient: None,
+            #[cfg(windows)]
+            translated: OnceLock::new(),
+        }
+    }
+}
+
 /// A translated shader and the console resources its code reads.
 #[cfg(windows)]
 pub(crate) struct Translated {
@@ -476,7 +492,12 @@ pub(crate) fn host_pipeline<'a>(this: This) -> Option<&'a host::HostPipeline> {
     if this.is_null() {
         return None;
     }
-    make::ready(&pipeline(this).host)
+    let p = make::ready(&pipeline(this).host)?;
+    // A pass of a group the player cut now (`cut`): drawn as one left out.
+    if p.cut != 0 && p.cut & cut::active() != 0 {
+        return None;
+    }
+    Some(p)
 }
 
 /// Whether one of the containers of the title pipeline `this` is one `f`
@@ -597,6 +618,10 @@ pub(crate) fn note_drop(this: This) {
         let p = pipeline(this);
         skipped_shader(p)
             .map(|hash| format!("skipped shader {hash}"))
+            .or_else(|| {
+                let cut = make::ready(&p.host).map_or(0, |h| h.cut & cut::active());
+                (cut != 0).then(|| format!("left out on purpose: cut by the player's settings ({})", cut::names(cut)))
+            })
             .or_else(|| make::missing(&p.host))
     };
     if let Some(why) = why {
@@ -831,6 +856,8 @@ static FUNCTIONS: Table<24> = {
     Table(f)
 };
 
+#[cfg(windows)]
+pub(crate) mod cut;
 #[cfg(windows)]
 pub(crate) mod host;
 #[cfg(windows)]
