@@ -1,58 +1,82 @@
-# foxhound-rtx30
+# Onyx
 
-**An unofficial branch of [foxhound](https://github.com/readmet3xt-lab/foxhound) v0.8.2 for GeForce RTX 30 cards
-(and other cards where the graphics card, not the processor, sets the frame rate).** Tested on one PC: RTX 3060
-12 GB, Core i5-13500, 32 GB DDR4, Windows 11, Series S profile (1080p class). Not tested on other hardware.
+**Onyx is a build of the [foxhound](https://github.com/readmet3xt-lab/foxhound) compatibility layer (v0.8.2,
+GPL-3.0-or-later) with a launcher of its own, tuned for PCs where the graphics card itself is the limit (GeForce
+RTX 30 class).** It is developed from foxhound: `victory.exe` is foxhound's layer with the changes listed below, and
+`Onyx.exe` is foxhound's launcher, renamed and reworked. It is not made or endorsed by foxhound's authors; report
+problems of Onyx here, not upstream.
 
-> [!WARNING]
-> **The newest build, `v0.8.2.7-rtx30-test`, has not been tested in play.** It builds and its unit tests pass, but
-> nobody has run the game with it yet. **The stable release is
-> [`v0.8.2.6-rtx30`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.6-rtx30)**: use that one
-> unless you want to help test. If the test build misbehaves, go back to the stable one (same folders, same caches).
+Tested on one PC: RTX 3060 12 GB, Core i5-13500, 32 GB DDR4, Windows 11. Not tested on other hardware yet (a 6 GB
+laptop card and 16 GB of RAM are the next to try).
 
-| Build | Download | State |
-|---|---|---|
-| **Stable** | [`v0.8.2.6-rtx30`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.6-rtx30) | played on the RTX 3060 test PC |
-| Test | [`v0.8.2.7-rtx30-test`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.7-rtx30-test) | **untested**: built and unit-tested only |
+## What Onyx changes
 
-Either zip replaces the upstream package (same files, `Foxhound.exe` + `victory.exe`); everything in *Quick start*
-below applies. Shader and pipeline caches of official v0.8.2 are kept (same translator), so there is no new
-40-minute warm-up.
+- **Presets in the launcher: Low, Medium, High** (or Custom). Each sets only settings that ran in play on the test
+  PC. The launcher's hint names the one that suits the card.
 
-What the stable build changes against v0.8.2:
+  | Preset | For | Settings |
+  |---|---|---|
+  | Low | 6-8 GB cards, laptops, 16 GB of RAM | Series S profile, DLSS Performance with model E, smaller textures on cards under 8.5 GB, the title's 30 fps |
+  | Medium | 8-12 GB cards (RTX 3060 class) | Series S profile, DLSS Quality with model K, the title's 30 fps |
+  | High | 12 GB and more (RTX 4070 class and up) | Series X profile at 1440p, DLSS Balanced, up to 60 fps |
 
-- **Launcher 0.8.2.6:** card classes (RTX 3060-class and below count as light cards); a **DLSS model** choice
-  (`auto` = model K on RTX 20/30, lighter than NVIDIA's pick); DLSS Frame Generation hidden on RTX 20/30 and AMD
-  FSR 3 frame generation offered instead; Ultra Performance removed (the picture broke up); water light on for all.
-- **Light cards send each part of a frame alone** (`VICTORY_JOIN_PARTS=1`): about 8-10 % shorter frames on the
-  RTX 3060.
-- **New switches** (Further switches, off by default): `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1` (title thread
-  placement; helped the layer's CPU time on a hybrid Intel CPU), `BARRIER_CLEAN=1`, `BARRIER_CONTENT=1` (experiments,
-  no measured gain).
-- Diagnostics: GPU time per pipeline, A/B switch cycles, view-heap census; log scripts in `tools/rtx30/`.
+- **Rendered frames first.** Frame generation is off in every preset. It stays available for those who want it:
+  AMD FSR 3 2x, Lossless Scaling, and on RTX 20/30 DLSS 2x or **3x through MFG Unlocker** (third party, below).
+- **No keep-awake loop on cards that are the limit:** on the RTX 3060 frames were 2-3 ms shorter without it, and
+  the card draws less power.
+- **Aliased textures copied texture to texture** (after ProjectLeonida/mandy), checked bit for bit on the card.
+- **Light cards send each part of a frame alone** (`VICTORY_JOIN_PARTS=1`): 8-10 % shorter frames on the RTX 3060.
+- **Smaller textures for small cards** ("Texture size", Auto: up to 1024 pixels under 6.5 GB of card memory, 2048
+  under 8.5 GB).
+- **Its own settings folder,** `%LOCALAPPDATA%\onyx`; a foxhound launcher's settings on the same PC are taken
+  over at the first start. Shader and pipeline caches and the game's saves stay shared with foxhound
+  (`%LOCALAPPDATA%\victory`, the same translator), so there is no new 40-minute warm-up.
+- Experimental, off unless set in *Further switches*: `CUT_SHADOWS=1` (no shadows, 5-7 % shorter frames),
+  `SHADOW_RES=1024|1280|1536|2048` and `LOW_VOLUMETRIC=1` (the title's shadow map and volumetric sizes; not tested
+  in play), `SKIP_NAMES=<names>`.
 
-What the **test build** adds (untested, for 6-8 GB cards and 16 GB of RAM; details in
-[docs/rtx30-lowmem.md](docs/rtx30-lowmem.md)):
+## How fast it is
 
-- **Texture size limit** (launcher: "Texture size"; `VICTORY_TEXTURE_MAX_SIZE`): the largest block-compressed
-  textures go on the card without their largest level(s). Auto: up to 1024 pixels on cards under 6.5 GB, up to
-  2048 under 8.5 GB. Each level left out is three quarters of that texture's memory, on the card and in the RAM
-  that uploads it. The same idea measured by others (fxceless/victory-fork PR #610): an RTX 3050 8 GB went from
-  about 355 to about 220 ms a frame and freed about 1 GB.
-- **DLSS frame generation on RTX 20/30 through [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker)** (third
-  party, open source, MIT, not signed, not shipped here): a launcher choice once its DLL is beside `victory.exe`.
-  Its menu can also switch to Intel XeSS frame generation. An alternative to AMD FSR 3, whose generated frames
-  smear moving shadows and cars at low frame rates.
-- Recommended settings for 6 GB cards, laptops and 16 GB of RAM.
+| RTX 3060 12 GB, preset Medium | Rendered frames a second |
+|---|---|
+| Busy streets | 13-16 |
+| Quiet places | 26-28 |
+| With DLSS 3x through MFG Unlocker | 10-14 rendered, 33-42 shown |
 
-Settings used on the test PC (stable build): Series S (1080p), DLSS Quality, DLSS model K, Frame Generation FSR,
-water light, textures sharp, priority high; Further switches `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1`. Result:
-26-28 fps rendered in light areas, about 12-15 in the busy city (~22-27 shown with FSR 3 frame generation). A 6 GB
-laptop card will be slower; 30 rendered frames a second in the city is not reached on these cards.
+30 rendered frames a second in the busy city is not reached on these cards, by this build or by the other ports
+of the game (ProjectLeonida/mandy reports 16-18 on an RTX 4060 Ti). The card's time goes to the translated shaders
+of 6,000-9,000 draws a frame, with no single place to fix; the measurements are in
+[docs/rtx30-status.md](docs/rtx30-status.md). Lower resolutions add little (about one frame a second for DLSS
+Performance against Quality), and the title's own settings file does not change what the Xbox build draws.
 
-Known: black textures on NVIDIA in some places (upstream issue #105) are **not** fixed here. Details and
-measurements: [docs/rtx30-fork.md](docs/rtx30-fork.md), state of the work: [docs/rtx30-status.md](docs/rtx30-status.md).
-Report problems of this branch in this fork's issues, not upstream.
+## Quick start
+
+1. Download the release zip and unpack it, for example to `D:\Onyx`.
+2. Start `Onyx.exe` and choose the folder of your own copy of the title (version 1.0.2.1).
+3. NVIDIA cards: set the folder of NVIDIA's Streamline SDK (`bin\x64`) for DLSS.
+4. Pick a preset and press Play. The first start translates the title's shaders (minutes; much longer if no
+   earlier foxhound build has filled the cache on this PC).
+
+Everything else (requirements, keys, switches) is as in foxhound's README below.
+
+**Optional, third party: MFG Unlocker** by dashdogy ([github.com/dashdogy/MFG-Unlocker](https://github.com/dashdogy/MFG-Unlocker),
+MIT, not signed, not shipped here): rename its `MFGUnlocker.dll` to `winmm.dll`, put it beside `victory.exe`, and
+choose "DLSS 2x/3x through MFG Unlocker" under Frame Generation (DLSS on). Generated frames look smoother but do
+not make the game respond faster, and at these frame rates they show artefacts in fast camera turns.
+
+Known: black textures on NVIDIA in some places (upstream issue #105) are not fixed here.
+
+## Credits
+
+- [foxhound](https://github.com/readmet3xt-lab/foxhound) by readmet3xt-lab: the layer and the launcher Onyx is
+  built from; and [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its forks, which foxhound grew from.
+- [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy): texture-to-texture alias copies, and its
+  measurements on NVIDIA cards, which settled what not to try.
+- [Lanza17/VIctory-GTX1060-ES](https://github.com/Lanza17/VIctory-GTX1060-ES) (from ToLIManl/VIctory-Hydra and
+  HSgod's ps5-fpsunlocker-gta6): the title's code sites behind `SHADOW_RES` and `LOW_VOLUMETRIC`.
+- MFG Unlocker by dashdogy: optional, used as it is, not shipped.
+
+Onyx's own commits are on the `rtx30` branch; its earlier builds were published as `foxhound-rtx30`.
 
 ---
 

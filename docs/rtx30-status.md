@@ -109,6 +109,21 @@ wrote on Series S (profile 4's, "Xbox Series S", its video section too) did noth
 draws). The console build does not take its advanced graphics from this file: a lighter
 picture needs the values found in the title's memory or code. The original file is back.
 
+**DLSS 3x through MFG Unlocker v1.7.2 on the RTX 3060** (2026-12-02, run 035016, release
+build, `FRAMEGEN_FRAMES=3`): Streamline took 2 generated frames for each rendered one and said up
+to 5 (`generated=2 most=5`); in the city 10-14 frames rendered a second (about 15 without frame
+generation) and 33-42 shown; 231 "frame rate over ... ms, resetting" warnings of Streamline's
+pacing at these rates; the card's memory in use 6.8 -> 8.2 GB over the first 240 presents. The
+player found it fine to play.
+
+## Onyx 1.0 (2026-12-02)
+
+The fork's launcher renamed and reworked as **Onyx** (`Onyx.exe`, settings in
+`%LOCALAPPDATA%\onyx`, taken over from `%LOCALAPPDATA%\foxhound` at the first start; caches and saves
+stay in `%LOCALAPPDATA%\victory`): presets Low / Medium / High / Custom (`Settings.ApplyPreset`,
+`PresetFor`), "DLSS 3x through MFG Unlocker" on RTX 20/30 (`framegen=unlocker3`), frame generation off
+in every preset. Package: `target\onyx-windows-x64` (`scripts\build-launcher.ps1 -Package`).
+
 ## Settings used on the test PC (launcher)
 
 Series S (1080p), DLSS Quality, model K, Frame Generation FSR (in-layer FSR 3), water light,

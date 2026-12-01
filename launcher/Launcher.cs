@@ -1,7 +1,11 @@
-// The launcher: one window for everything a player sets before the title starts.
+// Onyx: the launcher of this fork of foxhound (readmet3xt-lab/foxhound v0.8.2, GPL-3.0-or-later),
+// tuned for cards that are the limit themselves (RTX 30 class): rendered frames first, presets by
+// the card, frame generation only when asked for. One window for everything a player sets before
+// the title starts.
 //
 //  - asks once for the folder of the player's own copy of the title (a folder is enough: the
 //    executable in it is found);
+//  - a preset (Low, Medium, High) or the settings one by one;
 //  - settings: resolution and console profile, DLSS, frame generation, display mode, the card's
 //    memory limit, texture loading, frame-rate target, priority, log, further switches;
 //  - before the title starts, behind a loading screen: the title's shaders are translated (once
@@ -13,7 +17,8 @@
 //  - makes a desktop shortcut on the first start.
 //
 // It only starts victory.exe (beside it) with environment switches; nothing of the title is in
-// it. Settings: %LOCALAPPDATA%\foxhound\launcher.ini. Logs: %LOCALAPPDATA%\foxhound\logs.
+// it. Settings: %LOCALAPPDATA%\onyx\launcher.ini (a foxhound launcher's settings on the same PC are
+// taken over at the first start). Logs: %LOCALAPPDATA%\onyx\logs.
 //
 // Built by scripts\build-launcher.ps1 with the C# compiler of the .NET Framework that every
 // Windows 10/11 has (C# 5: no newer syntax here).
@@ -31,15 +36,15 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-[assembly: AssemblyTitle("Foxhound launcher")]
-[assembly: AssemblyProduct("Foxhound")]
-[assembly: AssemblyDescription("Settings and start for the foxhound layer")]
-[assembly: AssemblyCompany("readmet3xt-lab")]
+[assembly: AssemblyTitle("Onyx launcher")]
+[assembly: AssemblyProduct("Onyx")]
+[assembly: AssemblyDescription("Onyx: settings and start for the foxhound layer, tuned for RTX 30 class cards")]
+[assembly: AssemblyCompany("Onyx, based on readmet3xt-lab/foxhound")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("0.8.2.7")]
-[assembly: AssemblyFileVersion("0.8.2.7")]
+[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyFileVersion("1.0.0.0")]
 
-namespace Foxhound
+namespace Onyx
 {
     // The launcher reads no keys, changes no other program's window and starts no system tools: the
     // game's own window tells it of F1 and F2 (VICTORY_LAUNCHER_KEYS) and takes its display mode itself
@@ -108,13 +113,40 @@ namespace Foxhound
     // launcher.ini: key=value lines; in a value a line break is written as \n, a backslash as two.
     class Store
     {
-        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
+        public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "onyx");
         public static readonly string LogDir = Path.Combine(Dir, "logs");
+        // The folder of the launcher Onyx grew from: its settings are taken over once ([`TakeOver`]).
+        static readonly string FoxhoundDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "foxhound");
         readonly Dictionary<string, string> values = new Dictionary<string, string>();
         static string File_ { get { return Path.Combine(Dir, "launcher.ini"); } }
 
+        // The first start on a PC where a foxhound launcher ran: its settings (the game folder, the Streamline
+        // folder, the choices, further switches) and key bindings are copied here; foxhound's own folder is left
+        // as it is. The layer's caches and the title's saves are shared anyway (%LOCALAPPDATA%\victory).
+        static void TakeOver()
+        {
+            try
+            {
+                if (File.Exists(File_) || !File.Exists(Path.Combine(FoxhoundDir, "launcher.ini"))) return;
+                Directory.CreateDirectory(Dir);
+                foreach (string name in new string[] { "launcher.ini", "controls.txt" })
+                {
+                    string from = Path.Combine(FoxhoundDir, name);
+                    if (File.Exists(from)) File.Copy(from, Path.Combine(Dir, name), false);
+                }
+                // (A desktop shortcut of Onyx's own is made at its first start, as foxhound made its.)
+                List<string> kept = new List<string>();
+                foreach (string line in File.ReadAllLines(File_, Encoding.UTF8))
+                    if (!line.StartsWith("shortcut_made=", StringComparison.Ordinal)) kept.Add(line);
+                File.WriteAllLines(File_, kept.ToArray(), new UTF8Encoding(false));
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         public static Store Load()
         {
+            TakeOver();
             Store s = new Store();
             try
             {
@@ -540,6 +572,15 @@ namespace Foxhound
         {
             string cardText = card.Gb > 0 ? string.Format("{0}, {1:0.#} GB", card.Name, card.Gb) : "not found";
             return new Opt[] {
+                new Opt("preset", "Preset", false, "custom",
+                    new string[] { "custom", "low", "medium", "high" },
+                    new string[] { "Custom (the settings below as you set them)", "Low: 6-8 GB cards and laptops, 16 GB of RAM", "Medium: 8-12 GB cards (RTX 3060 class)", "High: 12 GB and more (RTX 4070 class and up)" },
+                    "Sets the lists below at once; change any of them afterwards and the preset becomes Custom. Every preset renders real frames only (Frame Generation off: turn it on yourself if you want it). " +
+                    "Low: the Series S profile, DLSS Performance with its lightest network (E), smaller textures on cards under 8.5 GB, the title's own 30 fps. " +
+                    "Medium: the Series S profile, DLSS Quality with the sharp network (K), the title's own 30 fps (an RTX 3060 12 GB renders 13-16 frames a second in the busiest streets and 26-28 in quiet places with it, measured 2026-12-02). " +
+                    "High: the Series X profile at 1440p, DLSS Balanced, frame rate up to 60. " +
+                    "No preset changes how many objects the game draws, which is what limits these cards most: Low saves the card's memory more than it adds frames. " +
+                    "For this card (" + cardText + "): " + Settings.PresetFor(card).Substring(0, 1).ToUpperInvariant() + Settings.PresetFor(card).Substring(1) + "."),
                 new Opt("resolution", "Resolution", false, "1440",
                     new string[] { "1080", "1440", "4k" },
                     new string[] { "1080p class: Series S profile (lightest)", "1440p: Series X profile (tested)", "4K: Series X profile" },
@@ -556,16 +597,17 @@ namespace Foxhound
                 new Opt("framegen", "Frame Generation", false, "0",
                     card.Rtx50 ? new string[] { "0", "1", "3", "4", "fsr", "lossless" }
                         : card.DlssFrameGen ? new string[] { "0", "1", "fsr", "lossless" }
-                        : card.RtxSeries >= 20 ? new string[] { "0", "fsr", "unlocker", "lossless" }
+                        : card.RtxSeries >= 20 ? new string[] { "0", "fsr", "unlocker", "unlocker3", "lossless" }
                         : new string[] { "0", "fsr", "lossless" },
                     card.Rtx50
                         ? new string[] { "Off", "2x (needs DLSS)", "3x (Multi Frame Generation, untested)", "4x (Multi Frame Generation, untested)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                         : card.DlssFrameGen ? new string[] { "Off", "On (RTX 40 or later, needs DLSS)", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" }
                         // RTX 20 and 30: DLSS Frame Generation only through the third-party MFG Unlocker.
-                        : card.RtxSeries >= 20 ? new string[] { "Off", "AMD FSR 3, 2x", Settings.UnlockerThere() ? "DLSS 2x through MFG Unlocker (third party, found)" : "DLSS 2x through MFG Unlocker (not found: see the hint)", "Lossless Scaling (start it yourself)" }
+                        : card.RtxSeries >= 20 ? new string[] { "Off", "AMD FSR 3, 2x", Settings.UnlockerThere() ? "DLSS 2x through MFG Unlocker (third party, found)" : "DLSS 2x through MFG Unlocker (not found: see the hint)", Settings.UnlockerThere() ? "DLSS 3x through MFG Unlocker (third party, found)" : "DLSS 3x through MFG Unlocker (not found: see the hint)", "Lossless Scaling (start it yourself)" }
                         : new string[] { "Off", "AMD FSR 3, 2x", "Lossless Scaling (start it yourself)" },
                     "DLSS Frame Generation: frames between the title's are made by the card (smoother, not more responsive; best from 30 fps up). Needs DLSS on, hardware-accelerated GPU scheduling in Windows, and full screen (in a window it shows no extra frames). 3x and 4x (RTX 50 only) are DLSS Multi Frame Generation, not tested here. " +
-                    "DLSS through MFG Unlocker (RTX 20 and 30, untested in this build): MFG Unlocker by dashdogy (open source, MIT, github.com/dashdogy/MFG-Unlocker, not ours and not signed) lets DLSS Frame Generation run on these cards; its menu (Backspace) can also switch to Intel's XeSS frame generation. DLSS's frames usually keep shadows and moving cars steadier than FSR 3's (not measured in this game), but it costs the card more time and more of its memory (DLSS Frame Generation took 1.4 GB on the development PC at 1440p). Download MFGUnlocker-v1.7.2.zip from its Releases page, rename MFGUnlocker.dll to winmm.dll and put it beside victory.exe; needs DLSS on. " +
+                    "DLSS 3x through MFG Unlocker, RTX 3060 12 GB in the city (2026-12-02): 10-14 frames rendered and 33-42 shown a second (about 15 rendered without it), the unlocker offering up to 6x; smoother to look at, as responsive as the rendered frames. " +
+                    "DLSS through MFG Unlocker (RTX 20 and 30): MFG Unlocker by dashdogy (open source, MIT, github.com/dashdogy/MFG-Unlocker, not ours and not signed) lets DLSS Frame Generation run on these cards; its menu (Backspace) can also switch to Intel's XeSS frame generation. DLSS's frames usually keep shadows and moving cars steadier than FSR 3's (not measured in this game), but it costs the card more time and more of its memory (DLSS Frame Generation took 1.4 GB on the development PC at 1440p). Download MFGUnlocker-v1.7.2.zip from its Releases page, rename MFGUnlocker.dll to winmm.dll and put it beside victory.exe; needs DLSS on. " +
                     "AMD FSR 3: frames between the title's made in the game from its depth and motion vectors, with the picture without the interface (any card; on the Series X profile it needs DLSS upscaling, and choosing it sets DLSS to Balanced). Needs AMD's FidelityFX files (amd_fidelityfx_loader_dx12.dll and amd_fidelityfx_framegeneration_dx12.dll from AMD's FidelityFX SDK, MIT licence) in a fidelityfx folder beside victory.exe. On the development PC: about 27 rendered and 54 shown a second, smoother, but with artefacts where frames differ most at this base rate (rain, hard edges such as binocular and letterbox borders, thin details); with DLSS Quality the whole PC froze after a few minutes of busy play, with Balanced not in 14 minutes. " +
                     "Lossless Scaling: the game is set up for the Lossless Scaling app's frame generation, which you start yourself (LSFG, X2 or Adaptive, then Scale and click the game): borderless full screen, DLSS Frame Generation off, frames shown at the next refresh. It sees the finished picture, so the interface and small bright details can smear, and it shares the card with the game: on the development PC busy scenes fell to 15 rendered and 30 shown a second. This choice sets the game up as in the one session that did not freeze there (a window, DLSS Balanced, 2.5 GB of the card left to the app, our helper threads at normal priority); with DLSS Quality and full screen two sessions froze the whole PC. " +
                     "Experimental: reports of the title stopping at its first loading with DLSS on: with the 60 fps frame rate (RTX 4090, RTX 5070 Ti), and with 30 fps on a PC whose memory for programs (RAM and page file) was nearly used up (RTX 5070, issue #9)."),
@@ -610,7 +652,7 @@ namespace Foxhound
                 new Opt("build", "Layer build", false, "release",
                     new string[] { "release", "diag" },
                     new string[] { "Release", "Diagnostics (slower; F2 saves the frame)" },
-                    "Diagnostics: for finding faults. Needs victory-diag.exe beside the launcher (built from the source with the diagnostics feature; not in the release). While playing, F2 saves the frame being drawn, with everything needed to look at it later, under %LOCALAPPDATA%\\foxhound\\captures (several GB each)."),
+                    "Diagnostics: for finding faults. Needs victory-diag.exe beside the launcher (built from the source with the diagnostics feature; not in the release). While playing, F2 saves the frame being drawn, with everything needed to look at it later, under %LOCALAPPDATA%\\onyx\\captures (several GB each)."),
                 new Opt("log", "Log", false, "full",
                     new string[] { "full", "warn" },
                     new string[] { "Full (for bug reports)", "Warnings only" },
@@ -706,6 +748,42 @@ namespace Foxhound
 
         public static bool SeriesS(Store s) { return s.Get("resolution", "1440") == "1080"; }
 
+        // The lists a preset sets (the "preset" option).
+        public static readonly string[] PresetKeys = { "resolution", "dlss", "dlss_model", "framegen", "texture_limit", "textures", "fps", "water" };
+
+        // Sets the lists of `preset` (low, medium, high; custom sets nothing). Only settings that ran on the RTX 3060
+        // test PC in play: Low is the Series S profile with DLSS Performance and network E (2026-12-01), Medium the
+        // same profile with DLSS Quality and K (the test PC's settings, 2026-12-01 and 02), High the Series X profile
+        // at 1440p with DLSS Balanced (the tested setup of the layer this grew from; also run on the RTX 3060). The
+        // texture size stays Auto: smaller textures on cards under 8.5 GB only. Frame generation off in all three:
+        // rendered frames first.
+        public static void ApplyPreset(Store s, string preset)
+        {
+            string[] v;
+            if (preset == "low") v = new string[] { "1080", "performance", "e", "title" };
+            else if (preset == "medium") v = new string[] { "1080", "quality", "k", "title" };
+            else if (preset == "high") v = new string[] { "1440", "balanced", "auto", "60" };
+            else return;
+            s.Set("resolution", v[0]);
+            s.Set("dlss", v[1]);
+            s.Set("dlss_model", v[2]);
+            s.Set("fps", v[3]);
+            s.Set("framegen", "0");
+            s.Set("texture_limit", "auto");
+            s.Set("textures", "auto");
+            s.Set("water", "light");
+        }
+
+        // The preset that suits `card`: Low under 8.5 GB of card memory, Medium on a card that is the limit itself
+        // (Card.Light) or under 12 GB, High above.
+        public static string PresetFor(Card card)
+        {
+            if (card.Gb <= 0) return "medium";
+            if (card.Gb < 8.5) return "low";
+            if (card.Light || card.Gb < 11.5) return "medium";
+            return "high";
+        }
+
         public static readonly string CaptureDir = Path.Combine(Store.Dir, "captures");
 
         public static bool DiagThere() { return File.Exists(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "victory-diag.exe")); }
@@ -773,7 +851,13 @@ namespace Foxhound
                 // RTX 20 and 30 with MFG Unlocker beside victory.exe: it lets Streamline's DLSS Frame Generation run on
                 // the card (as FRAMEGEN=1 in Further switches did on the RTX 3060, 2026-11-30). Without the file the
                 // choice does nothing.
-                if (fg == "unlocker" && !card.DlssFrameGen && card.RtxSeries >= 20 && UnlockerThere()) env["VICTORY_FRAMEGEN"] = "1";
+                if ((fg == "unlocker" || fg == "unlocker3") && !card.DlssFrameGen && card.RtxSeries >= 20 && UnlockerThere())
+                {
+                    env["VICTORY_FRAMEGEN"] = "1";
+                    // 3x: two frames made for each rendered one, which MFG Unlocker lets these cards run (it said up
+                    // to 6x on the RTX 3060; the layer asks no more than the frame generation says it can).
+                    if (fg == "unlocker3") env["VICTORY_FRAMEGEN_FRAMES"] = "3";
+                }
             }
             // The texture size limit ("Texture size"; resource.rs `limit_base`).
             string textureLimit = TextureLimit(s, card);
@@ -1313,6 +1397,9 @@ namespace Foxhound
             Opt o = (Opt)c.Tag;
             if (c.SelectedIndex < 0) return;
             store.Set(o.Key, o.Values[c.SelectedIndex]);
+            // A preset sets its lists; a list it sets, changed by hand, makes the choice Custom.
+            if (o.Key == "preset") Settings.ApplyPreset(store, o.Values[c.SelectedIndex]);
+            else if (Array.IndexOf(Settings.PresetKeys, o.Key) >= 0) store.Set("preset", "custom");
             // Frame generation of AMD's or Lossless Scaling's with DLSS Quality froze the development PC; with Balanced not.
             string fgNow = store.Get("framegen", "0"), dlssNow = store.Get("dlss", "balanced");
             if (o.Key == "framegen" && (fgNow == "fsr" || fgNow == "lossless") && (dlssNow == "quality" || dlssNow == "dlaa")) store.Set("dlss", "balanced");
@@ -1332,7 +1419,7 @@ namespace Foxhound
 
         public LoadingForm()
         {
-            Text = "Foxhound";
+            Text = "Onyx";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ControlBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -1377,7 +1464,7 @@ namespace Foxhound
     }
 
     // The settings while playing (F1).
-    // The keyboard and mouse controls: %LOCALAPPDATA%\foxhound\controls.txt. The game reads it
+    // The keyboard and mouse controls: %LOCALAPPDATA%\onyx\controls.txt. The game reads it
     // (VICTORY_CONTROLS_FILE) when it starts and again within half a second of every change.
     // Lines "<function> <key> <key>" (virtual keys in hex, 0 for none), "mouse 0|1",
     // "sensitivity <x>", "invert_y 0|1", "deadzone <x>". A gamepad works beside them.
@@ -1510,7 +1597,7 @@ namespace Foxhound
 
         public ControlsForm(bool overGame)
         {
-            Text = "Foxhound controls";
+            Text = "Onyx controls";
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
             ShowInTaskbar = false; TopMost = overGame; KeyPreview = true;
             StartPosition = FormStartPosition.CenterParent;
@@ -1632,7 +1719,7 @@ namespace Foxhound
 
         public MenuForm(Store store, Card card)
         {
-            Text = "Foxhound settings";
+            Text = "Onyx settings";
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false; TopMost = true; KeyPreview = true;
             StartPosition = FormStartPosition.Manual;
@@ -1682,7 +1769,7 @@ namespace Foxhound
 
         bool Ask(string text)
         {
-            return MessageBox.Show(this, text, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+            return MessageBox.Show(this, text, "Onyx", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
         }
 
         void Count()
@@ -1736,16 +1823,16 @@ namespace Foxhound
                     if (exe != null) { store.Set("game_exe", Path.GetFullPath(exe)); store.Save(); }
                 }
             }
-            Text = "Foxhound 0.8.2.7 RTX 30 test build (untested)";
+            Text = "Onyx 1.0 (based on foxhound 0.8.2)";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             BackColor = Theme.Back;
             AutoScaleMode = AutoScaleMode.None;
             const int w = 600, x = 28;
-            Label head = Theme.Label("Foxhound", Theme.Head, Theme.Text);
+            Label head = Theme.Label("Onyx", Theme.Head, Theme.Text);
             head.Location = new Point(x, 18);
-            Label sub = Theme.Label("Test build, not tested in play: 0.8.2.6 is the stable one. Your own copy of the title only.", Theme.Small, Theme.Dim);
+            Label sub = Theme.Label("Real frames first, tuned for RTX 30 class cards. Based on foxhound. Your own copy of the title only.", Theme.Small, Theme.Dim);
             sub.Location = new Point(x + 2, 56);
             int y = 88;
             gameBox = PathRow("Game folder", x, y, w, PickGame);
@@ -1850,7 +1937,7 @@ namespace Foxhound
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe))
             {
-                MessageBox.Show(this, "Welcome.\n\nChoose the folder that holds your own copy of the title (the folder with its .exe). It is asked once.", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Welcome.\n\nChoose the folder that holds your own copy of the title (the folder with its .exe). It is asked once.", "Onyx", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 PickGame();
             }
             if (store.Get("shortcut_made", "0") != "1" && File.Exists(store.Get("game_exe", "")))
@@ -1890,7 +1977,7 @@ namespace Foxhound
                         status.Text = "";
                         return;
                     }
-                    if (MessageBox.Show(this, "The title's executable was not found in\n" + d.SelectedPath + "\n(nor one folder below). Choose another folder?", "Foxhound", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
+                    if (MessageBox.Show(this, "The title's executable was not found in\n" + d.SelectedPath + "\n(nor one folder below). Choose another folder?", "Onyx", MessageBoxButtons.RetryCancel, MessageBoxIcon.Warning) != DialogResult.Retry) return;
                 }
             }
         }
@@ -1931,7 +2018,7 @@ namespace Foxhound
         {
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                d.Description = "A folder for Foxhound's caches (translated shaders, pipelines: several GB). They are made again there on the next start (once). The old folder (" + Settings.DefaultCacheDir + " unless changed before) can then be deleted by hand. Choose the default folder to go back.";
+                d.Description = "A folder for Onyx's caches (translated shaders, pipelines: several GB). They are made again there on the next start (once). The old folder (" + Settings.DefaultCacheDir + " unless changed before) can then be deleted by hand. Choose the default folder to go back.";
                 d.ShowNewFolderButton = true;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
                 string chosen = Path.GetFullPath(d.SelectedPath);
@@ -1952,7 +2039,7 @@ namespace Foxhound
                 string found = InterposerFolder(d.SelectedPath, 3);
                 if (found == null)
                 {
-                    MessageBox.Show(this, "No sl.interposer.dll in that folder or below it.", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(this, "No sl.interposer.dll in that folder or below it.", "Onyx", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
                 store.Set("streamline_dir", found);
@@ -1967,11 +2054,11 @@ namespace Foxhound
         {
             try
             {
-                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Foxhound.lnk");
+                string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "Onyx.lnk");
                 IShellLinkW link = (IShellLinkW)new ShellLinkObject();
                 link.SetPath(Application.ExecutablePath);
                 link.SetWorkingDirectory(here);
-                link.SetDescription("Foxhound launcher");
+                link.SetDescription("Onyx launcher");
                 ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(path, false);
                 return true;
             }
@@ -1989,11 +2076,11 @@ namespace Foxhound
             string exe = store.Get("game_exe", "");
             if (exe.Length == 0 || !File.Exists(exe)) { PickGame(); exe = store.Get("game_exe", ""); if (exe.Length == 0 || !File.Exists(exe)) return; }
             string memory = MemoryCheck.Warning();
-            if (memory != null && MessageBox.Show(this, memory, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+            if (memory != null && MessageBox.Show(this, memory, "Onyx", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
             string shared = SharedCard.Warning(store, card);
-            if (shared != null && MessageBox.Show(this, shared, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
+            if (shared != null && MessageBox.Show(this, shared, "Onyx", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button1) != DialogResult.Yes) return;
             bool fetchD3d12 = D3d12Check.Missing(here);
-            if (fetchD3d12 && MessageBox.Show(this, D3d12Check.Question, "Foxhound", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+            if (fetchD3d12 && MessageBox.Show(this, D3d12Check.Question, "Onyx", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
                 status.Text = "On Windows 10 the game needs Microsoft's Direct3D 12 runtime beside victory.exe.";
                 return;
@@ -2058,13 +2145,13 @@ namespace Foxhound
                     // The title 1.0.2.1 has 25,758 (before a first pass has counted them here).
                     if (total == 0) total = 25758;
                     int last = 0;
-                    Stage("Translating the title's shaders", "Once per version of Foxhound and set of switches: a few minutes.", -1, 0);
+                    Stage("Translating the title's shaders", "Once per version of Onyx and set of switches: a few minutes.", -1, 0);
                     int code = RunTool("shaders \"" + Path.GetDirectoryName(exe) + "\"", toolEnv, prepLog, delegate(string line)
                     {
                         Match m = Regex.Match(line, @"^(\d+) shaders in the cache");
                         if (!m.Success) return;
                         last = int.Parse(m.Groups[1].Value);
-                        Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of Foxhound and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
+                        Stage("Translating the title's shaders", string.Format("{0:N0} shaders done, {1:0} s. Once per version of Onyx and set of switches.", last, (DateTime.Now - began).TotalSeconds), last, total);
                     });
                     if (cancelled) { Ui(delegate { BackToLauncher("Cancelled."); }); return; }
                     if (code != 0) { Ui(delegate { BackToLauncher("The shaders could not be translated (see prepare.log under Logs). Is the game folder right?"); }); return; }
@@ -2072,7 +2159,7 @@ namespace Foxhound
                     if (last > 0) { int t = last; Ui(delegate { store.Set("shader_total", t.ToString()); store.Save(); }); }
                 }
                 began = DateTime.Now;
-                Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of Foxhound or of the graphics driver.", -1, 0);
+                Stage("Compiling pipelines", "Those earlier runs asked for. Seconds; much longer after an update of Onyx or of the graphics driver.", -1, 0);
                 int known = -1;
                 Ui(delegate { if (loading != null) loading.CanSkip(true); });
                 RunTool("warm", toolEnv, prepLog, delegate(string line)
@@ -2169,13 +2256,13 @@ namespace Foxhound
             try
             {
                 // The last 8 logs are kept.
-                string[] old = Directory.GetFiles(Store.LogDir, "foxhound-*.log");
+                string[] old = Directory.GetFiles(Store.LogDir, "onyx-*.log");
                 Array.Sort(old, StringComparer.Ordinal);
                 for (int n = 0; n < old.Length - 7; n++) { try { File.Delete(old[n]); } catch (IOException) { } }
                 // A capture trigger left by an earlier run (the layer watches the file and does not remove it) would
                 // capture this run's first frame, and a run takes one capture: F2 then did nothing (2026-11-29).
                 try { File.Delete(Path.Combine(Settings.CaptureDir, "go")); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                logPath = Path.Combine(Store.LogDir, "foxhound-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
+                logPath = Path.Combine(Store.LogDir, "onyx-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".log");
                 log = new StreamWriter(logPath, false, new UTF8Encoding(false));
                 log.AutoFlush = true;
                 List<string> parts = new List<string>();
@@ -2363,11 +2450,11 @@ namespace Foxhound
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool first;
-            using (Mutex one = new Mutex(true, "FoxhoundLauncher-7c1e", out first))
+            using (Mutex one = new Mutex(true, "OnyxLauncher-3b9a", out first))
             {
                 if (!first)
                 {
-                    MessageBox.Show("Foxhound is running already (press F1 in the game for its settings).", "Foxhound", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    MessageBox.Show("Onyx is running already (press F1 in the game for its settings).", "Onyx", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return;
                 }
                 Application.Run(new MainForm(args));

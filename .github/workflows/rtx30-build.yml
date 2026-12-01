@@ -39,6 +39,6 @@ jobs:
         run: .\scripts\build-launcher.ps1 -Package
       - uses: actions/upload-artifact@v4
         with:
-          name: foxhound-rtx30-windows-x64
-          path: target/foxhound-windows-x64/
+          name: onyx-windows-x64
+          path: target/onyx-windows-x64/
           if-no-files-found: error
