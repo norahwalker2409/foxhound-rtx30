@@ -1,3 +1,36 @@
+# foxhound-rtx30
+
+**An unofficial branch of [foxhound](https://github.com/readmet3xt-lab/foxhound) v0.8.2 for GeForce RTX 30 cards
+(and other cards where the graphics card, not the processor, sets the frame rate).** Tested on one PC: RTX 3060
+12 GB, Core i5-13500, 32 GB DDR4, Windows 11, Series S profile (1080p class). Not tested on other hardware.
+
+**Download:** `foxhound-rtx30-v0.8.2.6-windows-x64.zip` from this fork's
+[Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases). It replaces the upstream package (same files,
+`Foxhound.exe` + `victory.exe`); everything in *Quick start* below applies. Shader and pipeline caches of official
+v0.8.2 are kept (same translator), so there is no new 40-minute warm-up.
+
+What it changes against v0.8.2:
+
+- **Launcher 0.8.2.6:** card classes (RTX 3060-class and below count as light cards); a **DLSS model** choice
+  (`auto` = model K on RTX 20/30, lighter than NVIDIA's pick); DLSS Frame Generation hidden on RTX 20/30 and AMD
+  FSR 3 frame generation offered instead; Ultra Performance removed (the picture broke up); water light on for all.
+- **Light cards send each part of a frame alone** (`VICTORY_JOIN_PARTS=1`): about 8-10 % shorter frames on the
+  RTX 3060.
+- **New switches** (Further switches, off by default): `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1` (title thread
+  placement; helped the layer's CPU time on a hybrid Intel CPU), `BARRIER_CLEAN=1`, `BARRIER_CONTENT=1` (experiments,
+  no measured gain).
+- Diagnostics: GPU time per pipeline, A/B switch cycles, view-heap census; log scripts in `tools/rtx30/`.
+
+Settings used on the test PC: Series S (1080p), DLSS Quality, DLSS model K, Frame Generation FSR, water light,
+textures sharp, priority high; Further switches `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1`. Result: 26-28 fps
+rendered in light areas, about 12-15 in the busy city (~22-27 shown with FSR 3 frame generation).
+
+Known: black textures on NVIDIA in some places (upstream issue #105) are **not** fixed here. Details and
+measurements: [docs/rtx30-fork.md](docs/rtx30-fork.md), state of the work: [docs/rtx30-status.md](docs/rtx30-status.md).
+Report problems of this branch in this fork's issues, not upstream.
+
+---
+
 # foxhound
 
 A fork of [VIctory](https://github.com/Marvisak/VIctory), a compatibility layer that runs an Xbox Series title

@@ -1,0 +1,116 @@
+# foxhound RTX 30: state of the work (2026-12-01)
+
+Fork of readmet3xt-lab/foxhound v0.8.2 (upstream `main` = 7281175), tuned for GPU-limited
+NVIDIA cards (tested: RTX 3060 12 GB, Core i5-13500, 32 GB DDR4, PCIe Gen3 x16).
+Work branch: `rtx30` (11 commits on top of 7281175). Detailed measurements:
+`docs/rtx30-fork.md`.
+
+## Where things are
+
+- Source: this repository, branch `rtx30` (upstream `main` = 7281175 plus the commits of this fork).
+- Ready-made build: the [Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases) page
+  (`foxhound-rtx30-v0.8.2.6-windows-x64.zip`: launcher 0.8.2.6 + victory.exe).
+- Log analysis scripts used for the measurements: `tools/rtx30/*.ps1` (see *Measuring*).
+- Optional, third party: MFG Unlocker v1.7.2 by dashdogy (unsigned, not shipped here):
+  https://github.com/dashdogy/MFG-Unlocker. To use it: put its `winmm.dll` beside victory.exe
+  with its `.ini`/`.json`, set Frame Generation Off in the launcher and add `FRAMEGEN=1` to
+  Further switches.
+
+## Build (Windows)
+
+Needs VS Build Tools 2022 (VCTools), Git, rustup (toolchain from `rust-toolchain.toml`).
+
+- Release package: `.\scripts\build-launcher.ps1 -Package` (about 5 min; outputs
+  `target\foxhound-windows-x64\` and its zip).
+- Diagnostics layer: `cargo build --locked --profile diag -p victory --features diagnostics`
+  (output `target\diag\victory.exe`, install it as `victory-diag.exe` beside the launcher).
+- If the path has a space in it, pass flags through `CARGO_ENCODED_RUSTFLAGS`
+  (0x1f-separated), not `RUSTFLAGS` (the build script already does).
+- Tests: `cargo test --locked -p victory-gpu --lib` (473 pass, 37 ignored).
+
+**Translator fingerprint:** `crates/victory-gpu/build.rs` hashes `crates/victory-shader/**`,
+`crates/victory-gpu/src/shader_cache.rs`, `Cargo.lock`, `rust-toolchain.toml`. Builds of this
+branch keep hash `dfb27ca3…8655` (same as official v0.8.2), so players keep their shader and
+pipeline caches. Any change to those files makes every shader translate again and every
+pipeline compile again (about 40 min on the test PC, once).
+
+## What the branch changes (in effect now)
+
+| Change | Where | Default |
+|---|---|---|
+| Launcher: card classes (`Card.Light`, `RtxSeries`), DLSS model option (`auto` = K on RTX 20/30), Ultra Performance removed, water light for all | `launcher/Launcher.cs` | on |
+| `VICTORY_JOIN_PARTS=1` on light cards (8 kept elsewhere): about 8-10 % shorter frames on the RTX 3060 | launcher 0.8.2.6 | on (light cards) |
+| Title thread placement / priority boost switches (`VICTORY_TITLE_AFFINITY`, `VICTORY_PRIORITY_BOOST`) + logging | `crates/victory-hle/src/modules/topology.rs` | off (user sets `TITLE_AFFINITY=none`, `PRIORITY_BOOST=1`) |
+| DLSS cost timing (`VICTORY_CHECK_ROUNDS`) | `crates/victory-gpu/src/streamline.rs` | tool only |
+| Barrier "clean" mode: skip the title's barrier waits when nothing was written on the card since the last wait (shader writes, copies, resolves, clears) | `draw.rs` `barrier_clean`, `State::wait_needed` | **off** (`VICTORY_BARRIER_CLEAN=1`): no measurable gain after the brake-light fix |
+| Barrier content mode: read the title's enhanced barrier groups (PC `D3D12_BARRIER_GROUP` layout, verified) | `list.rs` `barriers_order_writes` | off (`VICTORY_BARRIER_CONTENT=1`), no gain |
+| Diagnostics: GPU timing rank, barrier A/B cycles, `VICTORY_AB` can switch `VICTORY_BARRIER_CLEAN`, view-heap census by kind | `copystat.rs`, `descriptor.rs`, `ab.rs` | diag builds |
+
+Lesson from the brake-light bug: the layer's placed buffer copies (`host/place.rs`) wait before
+themselves but rely on the title's next barrier after them. Anything that removes title
+barriers must count copies as writes.
+
+## Settings used on the test PC (launcher)
+
+Series S (1080p), DLSS Quality, model K, Frame Generation FSR (in-layer FSR 3), water light,
+textures sharp, fps = title, priority high, profile 1. Further switches:
+`TITLE_AFFINITY=none`, `PRIORITY_BOOST=1`. Optional: MFG Unlocker (third party, unsigned,
+dashdogy v1.7.2) renamed `winmm.dll` beside victory.exe + `FRAMEGEN=1` + Frame Generation
+Off: DLSS FG on RTX 30; measured earlier as more costly than FSR 3 FG in the city (not
+re-measured since JOIN_PARTS=1).
+
+Results on the test PC: light areas 26-28 fps real; busy city 11-14 fps real before
+JOIN_PARTS=1 (expect ~8-10 % more now), ~22-27 shown with FSR 3 FG. The card is the limit
+(busy ~90 %).
+
+## Findings to build on
+
+1. **Where the card's time goes (city, timing run):** indirect draws with mesh programs
+   ~18.7 ms + direct mesh 2.4 ms of ~62 ms; compute ~13 ms; alias copies 2 ms. Heaviest
+   passes: `CS_ShadowRenderTiledCascades*` (spikes to 16 ms, wave64 programs lowered to
+   wave32), indirect lighting (`ScreenProbes_TemporalResolve`, `FinalGather`), the layer's
+   ray-tracing stand-in (`CS_RayMiss`), foliage G-buffer.
+2. **Mesh programs:** all 8,765 are the title's vertex shaders wrapped as mesh shaders
+   (`MS_VS_*_Wrapped`), 128 threads, max 128 vertices / 128 primitives. The translator
+   (`victory-shader/src/emit/lower.rs` `mesh_prologue`) declares the maxima as the counts and
+   culls unused primitives. The real counts are known early (readfirstlane into SGPRs;
+   `m0 = (prims << 12) | verts` at `s_sendmsg GS_ALLOC_REQ`, thread 0 only, then an
+   `s_barrier` all lanes reach). Plan: store m0 in groupshared at the alloc, barrier, read,
+   `SetMeshOutputCounts(real)`, drop the out-of-range path's exports, fall back to maxima when
+   the pattern is not found. Needs the translator change (re-warm). Gain unknown.
+3. **Card idle:** ~8.8 ms a frame idle, 6.7 ms of it while the layer's sending thread works
+   (copies recording 2.8, heap records 1.9, ExecuteCommandLists 1.8). JOIN_PARTS=1 took part
+   of it; `VICTORY_SPLIT_SUBMIT=N` not yet tried.
+4. **Black textures (NVIDIA only, upstream issue #105):** host view heap capped at 1,000,000;
+   title heap 1,245,184 slots; the layer keeps 393,216 dynamic slots, so title slots ≥ 606,783
+   are unreachable for shaders that index the heap (`ResourceHeap` root; the translator gives
+   it base 0, so those indices are title slots). In play 260-446 k of 600-730 k views sit
+   there (mostly per-draw tables, which are copied to dynamic slots and work). Title slots
+   131,072-327,679 were never used (328 samples). A full fix needs an on-demand slot pool with
+   fence-safe recycling + a translator remap (multi-day); partial: move dynamic slots into the
+   unused range. Not started.
+5. Alias copies (2 ms/frame): format reinterpretation through a buffer; could use castable
+   formats (`CreatePlacedResource2`). Not started.
+
+## Measuring
+
+- A/B in one run (diagnostics build, launcher "Diagnostics", Frame Generation Off, stand still
+  in a busy spot 5-6 min): Further switches `AB=20,VICTORY_X,VICTORY_Y` → analyse with
+  `tools/rtx30/ab-phases.ps1 -Log <log>`.
+- GPU per pipeline: Further switches `GPU_TIMING=1` and `D3D12_DRED=1` →
+  `tools/rtx30/gpu-timing-rank.ps1 -Log <log>`.
+- Older cycle switches: `tools/rtx30/phase-bracket.ps1 -Log <log> -Switch clean|content`.
+- `tools/rtx30/mesh-scan.ps1`: reads `%LOCALAPPDATA%\victory\cache\shaders` and tallies mesh translations.
+- Shader disassembly: `VICTORY_SHADER_ONLY=<hash>[,..]` (+ `VICTORY_SHADER_SAVE=<dir>`)
+  `victory shader-info <game>\shaders.rpf --disasm`; translate as NVIDIA:
+  `VICTORY_HOST_MAX_WAVE=32 VICTORY_WAVE_WHY=1 victory translate <dir> --list`.
+- Logs: `%LOCALAPPDATA%\foxhound\logs\foxhound-*.log`; launcher settings
+  `%LOCALAPPDATA%\foxhound\launcher.ini` (the launcher rewrites it on Play and on close, so
+  edit it only while the launcher is closed).
+
+## Suggested next steps
+
+1. Re-measure normal play with JOIN_PARTS=1 (FSR 3 FG vs DLSS FG via the unlocker).
+2. Mesh real counts (finding 2), as an A/B-able translation if possible.
+3. Try `VICTORY_SPLIT_SUBMIT` against the card idle.
+4. Black-texture mitigation (finding 4), starting with the unused slot range.
