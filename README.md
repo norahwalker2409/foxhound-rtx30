@@ -4,12 +4,22 @@
 (and other cards where the graphics card, not the processor, sets the frame rate).** Tested on one PC: RTX 3060
 12 GB, Core i5-13500, 32 GB DDR4, Windows 11, Series S profile (1080p class). Not tested on other hardware.
 
-**Download:** `foxhound-rtx30-v0.8.2.6-windows-x64.zip` from this fork's
-[Releases](https://github.com/norahwalker2409/foxhound-rtx30/releases). It replaces the upstream package (same files,
-`Foxhound.exe` + `victory.exe`); everything in *Quick start* below applies. Shader and pipeline caches of official
-v0.8.2 are kept (same translator), so there is no new 40-minute warm-up.
+> [!WARNING]
+> **The newest build, `v0.8.2.7-rtx30-test`, has not been tested in play.** It builds and its unit tests pass, but
+> nobody has run the game with it yet. **The stable release is
+> [`v0.8.2.6-rtx30`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.6-rtx30)**: use that one
+> unless you want to help test. If the test build misbehaves, go back to the stable one (same folders, same caches).
 
-What it changes against v0.8.2:
+| Build | Download | State |
+|---|---|---|
+| **Stable** | [`v0.8.2.6-rtx30`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.6-rtx30) | played on the RTX 3060 test PC |
+| Test | [`v0.8.2.7-rtx30-test`](https://github.com/norahwalker2409/foxhound-rtx30/releases/tag/v0.8.2.7-rtx30-test) | **untested**: built and unit-tested only |
+
+Either zip replaces the upstream package (same files, `Foxhound.exe` + `victory.exe`); everything in *Quick start*
+below applies. Shader and pipeline caches of official v0.8.2 are kept (same translator), so there is no new
+40-minute warm-up.
+
+What the stable build changes against v0.8.2:
 
 - **Launcher 0.8.2.6:** card classes (RTX 3060-class and below count as light cards); a **DLSS model** choice
   (`auto` = model K on RTX 20/30, lighter than NVIDIA's pick); DLSS Frame Generation hidden on RTX 20/30 and AMD
@@ -21,9 +31,24 @@ What it changes against v0.8.2:
   no measured gain).
 - Diagnostics: GPU time per pipeline, A/B switch cycles, view-heap census; log scripts in `tools/rtx30/`.
 
-Settings used on the test PC: Series S (1080p), DLSS Quality, DLSS model K, Frame Generation FSR, water light,
-textures sharp, priority high; Further switches `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1`. Result: 26-28 fps
-rendered in light areas, about 12-15 in the busy city (~22-27 shown with FSR 3 frame generation).
+What the **test build** adds (untested, for 6-8 GB cards and 16 GB of RAM; details in
+[docs/rtx30-lowmem.md](docs/rtx30-lowmem.md)):
+
+- **Texture size limit** (launcher: "Texture size"; `VICTORY_TEXTURE_MAX_SIZE`): the largest block-compressed
+  textures go on the card without their largest level(s). Auto: up to 1024 pixels on cards under 6.5 GB, up to
+  2048 under 8.5 GB. Each level left out is three quarters of that texture's memory, on the card and in the RAM
+  that uploads it. The same idea measured by others (fxceless/victory-fork PR #610): an RTX 3050 8 GB went from
+  about 355 to about 220 ms a frame and freed about 1 GB.
+- **DLSS frame generation on RTX 20/30 through [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker)** (third
+  party, open source, MIT, not signed, not shipped here): a launcher choice once its DLL is beside `victory.exe`.
+  Its menu can also switch to Intel XeSS frame generation. An alternative to AMD FSR 3, whose generated frames
+  smear moving shadows and cars at low frame rates.
+- Recommended settings for 6 GB cards, laptops and 16 GB of RAM.
+
+Settings used on the test PC (stable build): Series S (1080p), DLSS Quality, DLSS model K, Frame Generation FSR,
+water light, textures sharp, priority high; Further switches `TITLE_AFFINITY=none` and `PRIORITY_BOOST=1`. Result:
+26-28 fps rendered in light areas, about 12-15 in the busy city (~22-27 shown with FSR 3 frame generation). A 6 GB
+laptop card will be slower; 30 rendered frames a second in the city is not reached on these cards.
 
 Known: black textures on NVIDIA in some places (upstream issue #105) are **not** fixed here. Details and
 measurements: [docs/rtx30-fork.md](docs/rtx30-fork.md), state of the work: [docs/rtx30-status.md](docs/rtx30-status.md).
@@ -535,6 +560,8 @@ Every `VICTORY_...` switch is described in a comment where the code reads it. Th
 | `VICTORY_PLACED_READS` | off | experimental: a fill of constants that reads what a buffer copy earlier in the same submission wrote is done on the card out of that copy's source, instead of waiting about 30 ms for the card. It takes 9 to 14 ms off every frame of the opening's boat cutscene (slow seconds 61 to 28 of 256), but in two of four runs one character's skin was drawn as coloured noise and dark blocks showed on water around boats. A guard for the cause found is in; it is not tested enough to be on |
 | `VICTORY_BUFFERS_AHEAD` | 4096 (in the code) | buffers of 64 KiB made by a background thread before the title asks for thousands of them in one frame (`0`: each made when asked for) |
 | `VICTORY_VRAM_BUDGET_MB` | launcher: "VRAM limit" | the most video memory the layer plans with (not given: what Windows reports) |
+| `VICTORY_TEXTURE_MAX_SIZE` | launcher: "Texture size" (RTX 30 test build) | the largest side a block-compressed texture the title fills keeps on the card; larger ones leave out their largest levels (1024 or 2048; not given: full size). Untested |
+| `VICTORY_TEXTURE_DROP_MIPS` | not set (RTX 30 test build) | `N` (at most 4): every such texture of 512 texels or more leaves out its `N` largest levels (as fxceless/victory-fork PR #610). Untested |
 | `VICTORY_LDS_BOUNDS` | on (in the code) | compute programs' reads outside their shared memory give 0 and writes are dropped, as on the console (`0`: as before) |
 | `VICTORY_RAW_VIEW_CLAMP` | on (in the code) | raw buffer views stay inside their buffer (from fxceless/victory-fork) |
 | `VICTORY_LDS_LOOP_ATOMICS` | on (in the code) | shared-memory atomics in loops do not wait for the whole thread group (`0`: they do, as before): the cloud tiles' sort keeps all its tiles |
