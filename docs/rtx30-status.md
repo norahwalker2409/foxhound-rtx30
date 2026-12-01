@@ -103,9 +103,11 @@ about 10 ms on Series S. On the RTX 3060 (the original kept as `settings.xml.ori
 lighter set written into the Series X file (`lodScale` 0.6, `grassLod` 0.3, `motionBlur` false
 and four more) did nothing: the motion blur programs (`CS_MotionBlurDownSampleWithVBD`
 51e19585b4753814, `PS_MotionBlurLowRes` c19a0b6c544d5e78) were bound in the first world frame as
-before, and the draws were 7,800-8,700 a frame. Next: the same set over the file the title writes
-on Series S (profile 4's, "Xbox Series S"), in case the title keeps only a file of its own
-console; the first-bind lines of those programs say whether it was read.
+before, and the draws were 7,800-8,700 a frame. The same set over the file the title itself
+wrote on Series S (profile 4's, "Xbox Series S", its video section too) did nothing either
+(2026-12-02, run 033022: the motion blur programs bound in the first world frame, 7,300-9,100
+draws). The console build does not take its advanced graphics from this file: a lighter
+picture needs the values found in the title's memory or code. The original file is back.
 
 ## Settings used on the test PC (launcher)
 
