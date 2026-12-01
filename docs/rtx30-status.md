@@ -56,6 +56,45 @@ Lesson from the brake-light bug: the layer's placed buffer copies (`host/place.r
 themselves but rely on the title's next barrier after them. Anything that removes title
 barriers must count copies as writes.
 
+## 2026-12-02: pass groups measured, ProjectLeonida/mandy read, the title's settings file
+
+**Pass groups (b54acdb), A/B of 20 s on the RTX 3060** (Series S, DLSS Quality K, no frame
+generation, standing in the city, 11 phases in the world): `VICTORY_CUT_SHADOWS` left out
+2,450-3,140 draws a frame and made the frame only 4.7-6.8 % shorter (median of phases);
+`VICTORY_CUT_EXTRAS` (reflections, volumetrics, post, detail: 90-280 dispatches a frame)
+-0.3 % and the picture looked broken. Not worth it: the groups stay for experiments only.
+With nothing left out: 68.5-68.9 ms median (14.6 fps), 6,100-7,100 draws, the card busy 94 %
+(4.3 ms of a 75 ms frame with nothing of ours queued), the submitting thread 70 ms in its
+submissions, 33 of them waiting for the card.
+
+**ProjectLeonida/mandy** (`d3d12/`, "Leonida Continued", GPL-3.0-or-later, read at 7fbdf851
+of 2026-12-01) is another VIctory descendant; its shader translator is the same code as ours
+(the same clean-up passes, plus `GUARDS` 128 and `CHAINS` 256, exchange sites and uniform
+loads for wave64 on 32-lane hosts). Its own numbers: 16-18 fps on an RTX 4060 Ti 16 GB
+(Series X, 1080 lines), the card 92 % busy and the submitting thread 55-65 ms, both walls.
+Its `d3d12/docs/findings.md` measured on NVIDIA what not to do again: the mesh programs'
+own output counts (no gain, 49.8 -> 51.5 ms), the paired form for the heaviest compute
+passes (no clear gain), leaving out every barrier wait (under 2 ms), a second queue for the
+title's compute queue (at most 1.6 ms), legacy multiplies (about 1 %). The card draws two
+thirds of its power at full clocks: it waits inside the translated programs.
+Taken from it:
+
+| Change | Where | Default |
+|---|---|---|
+| Aliased views (R32_UINT written, read as R9G9B9E5) copied texture to texture, not through a buffer (mandy `LEONIDA_ALIAS_DIRECT`: the frame -2.6 ms there); checked bit for bit on the RTX 3060 (`alias_direct_tests`) | `texture.rs` `alias`, `direct_pair` | on (`VICTORY_ALIAS_DIRECT=0` off; A/B-able) |
+| `VICTORY_CARD_AWAKE` switchable by `VICTORY_AB` (mandy: +2.1 ms a frame with it on a card busy 86-99 %) | `host/awake.rs` | as the launcher sets it |
+
+**The title's own settings file:** `%LOCALAPPDATA%\victory\data\7952987A\storage\settings\settings.xml`
+(profile 1; `data-profile<n>` for the others), `rage__fwSystemSettingsCollection`: `lodScale`,
+`grassLod`, `vehicleHDCount`, `decorationResolutionShift`, `motionBlur`, shadow options,
+`texLodScale_*`, `manualMipBias`, `smallCullThreshold` and more. The title writes it with its
+console defaults when it exits by itself. On the test PC profile 1 held the Series X defaults
+(grassLod 1.0, vehicleHDCount 2, decorationResolutionShift 0, alpha-tinted shadows) while the
+layer ran the Series S profile, whose own defaults (profile 4's file) are lighter. mandy
+measured a lighter set on Series X without gain; aki-runtime reported the card's wait 50-69 ->
+about 10 ms on Series S. Being measured on the RTX 3060 (the original kept as
+`settings.xml.original`).
+
 ## Settings used on the test PC (launcher)
 
 Series S (1080p), DLSS Quality, model K, Frame Generation FSR (in-layer FSR 3), water light,

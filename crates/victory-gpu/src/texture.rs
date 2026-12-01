@@ -175,11 +175,53 @@ static STAGING: Mutex<Option<HashMap<usize, Arc<Staging>>>> = Mutex::new(None);
 /// it out for a copy (the same bytes: the texels are as wide), the written
 /// texture's layout first.
 struct Through {
-    buffer: ID3D12Resource,
+    /// Made when a copy first goes through it: a pair of formats the host
+    /// copies texture to texture ([`direct_pair`], [`alias_direct`]) needs
+    /// none.
+    buffer: std::sync::OnceLock<ID3D12Resource>,
+    /// The buffer's size and name, for making it.
+    bytes: u64,
+    name: String,
+    /// Whether the two formats are a [`direct_pair`].
+    direct: bool,
     parts: Vec<(
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
     )>,
+}
+
+/// Whether the host copies a texture of format `written` into one of format
+/// `read` texel for texel, bits unchanged. Of the pairs of other formats
+/// Direct3D copies between since 10.1 ("format conversion": R32_UINT or
+/// R32_SINT and R9G9B9E5_SHAREDEXP, the 64-bit and 128-bit integer formats
+/// and the block-compressed ones) the first is what every aliased view of
+/// the title's is: R32_UINT written by its compute programs, read as
+/// R9G9B9E5 (59 views of 20 sizes at one place).
+fn direct_pair(written: i32, read: i32) -> bool {
+    const R32_UINT: i32 = 42;
+    const R32_SINT: i32 = 43;
+    const R9G9B9E5: i32 = 67;
+    matches!(written, R32_UINT | R32_SINT) && read == R9G9B9E5
+}
+
+/// Whether the copy behind an aliased view goes from texture to texture
+/// where the host copies between the two formats ([`direct_pair`]), instead
+/// of through a buffer (`VICTORY_ALIAS_DIRECT=0`: through the buffer, as
+/// before; `VICTORY_AB` can name it). One copy of each part instead of two,
+/// no buffer of the texture's size on the card for each view, and two
+/// changes of state fewer a copy.
+///
+/// After ProjectLeonida/mandy (`LEONIDA_ALIAS_DIRECT`, GPL-3.0-or-later):
+/// there, on an RTX 4060 Ti, 86 such copies a frame took 3.6 ms of the
+/// card through the buffer, 1.9 to 2.0 ms directly, and the frame was 2.6
+/// ms shorter (+-0.9) by turns.
+fn alias_direct() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_ALIAS_DIRECT") {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_ALIAS_DIRECT").is_none_or(|v| v != "0"))
 }
 
 /// The most levels times layers [`alias`] copies (a cube of nine levels).
@@ -196,8 +238,9 @@ static THROUGH: Mutex<Option<HashMap<usize, Arc<Through>>>> = Mutex::new(None);
 /// Brings `placed`, the texture of a view the title placed in the memory
 /// of `source` in another format (`crate::resource::alias_of`), up to date
 /// with what the host wrote to `source`: the texels of every level and
-/// layer are copied as they are, through a buffer (the host copies between
-/// two formats of one texel width in no other way). Recorded the first time
+/// layer are copied as they are, texture to texture for a [`direct_pair`]
+/// ([`alias_direct`]), else through a buffer (the host copies between other
+/// formats of one texel width in no other way). Recorded the first time
 /// the list reads the view
 /// and again whenever the list used `source` in another way since (wrote
 /// it, or read it itself). Leaves `placed` in the copy destination state,
@@ -278,15 +321,11 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                 if bytes[0] == 0 || bytes[0] != bytes[1] || !alike {
                     return false;
                 }
-                let Some(buffer) = host.uav_buffer(bytes[0]) else {
-                    return false;
-                };
-                crate::host::name(&buffer, || {
-                    format!(
-                        "alias copy {}x{} f{} to f{}",
-                        of_from.Width, of_from.Height, of_from.Format.0, of_to.Format.0
-                    )
-                });
+                let name = format!(
+                    "alias copy {}x{} f{} to f{}",
+                    of_from.Width, of_from.Height, of_from.Format.0, of_to.Format.0
+                );
+                let direct = direct_pair(of_from.Format.0, of_to.Format.0);
                 tracing::info!(
                     view = ?placed,
                     texture = ?source,
@@ -295,15 +334,35 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
                     parts,
                     written_as = of_from.Format.0,
                     read_as = of_to.Format.0,
+                    direct,
                     "a view placed in the memory of a texture the host writes, in another format: read from that texture by a copy on the host"
                 );
                 let [of_written, of_read] = rows;
                 let through = Arc::new(Through {
-                    buffer,
+                    buffer: std::sync::OnceLock::new(),
+                    bytes: bytes[0],
+                    name,
+                    direct,
                     parts: of_written.into_iter().zip(of_read).collect(),
                 });
                 map.insert(placed as usize, through.clone());
                 through
+            }
+        }
+    };
+    // The buffer, unless the copy goes from texture to texture; made before
+    // anything is recorded, so that a failure leaves the list as it was.
+    let buffer = if through.direct && alias_direct() {
+        None
+    } else {
+        match through.buffer.get() {
+            Some(buffer) => Some(buffer.clone()),
+            None => {
+                let Some(made) = host.uav_buffer(through.bytes) else {
+                    return false;
+                };
+                crate::host::name(&made, || through.name.clone());
+                Some(through.buffer.get_or_init(|| made).clone())
             }
         }
     };
@@ -335,40 +394,53 @@ pub(crate) fn alias(list: &HostList, placed: This, source: This) -> bool {
             SubresourceIndex: index as u32,
         },
     };
-    let rows = |row: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| D3D12_TEXTURE_COPY_LOCATION {
-        // SAFETY: as above.
-        pResource: unsafe { std::mem::transmute_copy(&through.buffer) },
-        Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-        Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
-            PlacedFootprint: *row,
-        },
-    };
-    let (common, read, written) = (
-        D3D12_RESOURCE_STATE_COMMON,
-        D3D12_RESOURCE_STATE_COPY_SOURCE,
-        D3D12_RESOURCE_STATE_COPY_DEST,
-    );
     #[cfg(feature = "diagnostics")]
     list.note_op(|| format!("alias copy of {source:?} into {placed:?}"));
-    // SAFETY: an open list and live resources; the buffer is as big as
-    // the footprints and rests in the common state between copies.
-    unsafe {
-        list.list
-            .ResourceBarrier(&[crate::host::transition(&through.buffer, common, written)]);
-        for (index, (of_written, _)) in through.parts.iter().enumerate() {
-            list.list
-                .CopyTextureRegion(&rows(of_written), 0, 0, 0, &part(from, index), None);
+    match &buffer {
+        // SAFETY: an open list and live textures of one size and layout
+        // (checked when `through` was made), in a pair of formats Direct3D
+        // copies between.
+        None => unsafe {
+            for index in 0..through.parts.len() {
+                list.list
+                    .CopyTextureRegion(&part(to, index), 0, 0, 0, &part(from, index), None);
+            }
+        },
+        Some(buffer) => {
+            let rows = |row: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| D3D12_TEXTURE_COPY_LOCATION {
+                // SAFETY: as above.
+                pResource: unsafe { std::mem::transmute_copy(buffer) },
+                Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+                Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 {
+                    PlacedFootprint: *row,
+                },
+            };
+            let (common, read, written) = (
+                D3D12_RESOURCE_STATE_COMMON,
+                D3D12_RESOURCE_STATE_COPY_SOURCE,
+                D3D12_RESOURCE_STATE_COPY_DEST,
+            );
+            // SAFETY: an open list and live resources; the buffer is as big
+            // as the footprints and rests in the common state between copies.
+            unsafe {
+                list.list
+                    .ResourceBarrier(&[crate::host::transition(buffer, common, written)]);
+                for (index, (of_written, _)) in through.parts.iter().enumerate() {
+                    list.list
+                        .CopyTextureRegion(&rows(of_written), 0, 0, 0, &part(from, index), None);
+                }
+                list.list
+                    .ResourceBarrier(&[crate::host::transition(buffer, written, read)]);
+                for (index, (_, of_read)) in through.parts.iter().enumerate() {
+                    list.list
+                        .CopyTextureRegion(&part(to, index), 0, 0, 0, &rows(of_read), None);
+                }
+                list.list
+                    .ResourceBarrier(&[crate::host::transition(buffer, read, common)]);
+            }
+            list.keep(buffer);
         }
-        list.list
-            .ResourceBarrier(&[crate::host::transition(&through.buffer, written, read)]);
-        for (index, (_, of_read)) in through.parts.iter().enumerate() {
-            list.list
-                .CopyTextureRegion(&part(to, index), 0, 0, 0, &rows(of_read), None);
-        }
-        list.list
-            .ResourceBarrier(&[crate::host::transition(&through.buffer, read, common)]);
     }
-    list.keep(&through.buffer);
     // A draw that also writes the source (a view of it handled before
     // this one) needs it in that state again; the next read of the alias
     // then copies once more, as it must after a write.
@@ -2803,6 +2875,170 @@ mod allocation_costs {
             };
             timed("texture placed in 64 MB heaps", N, 1, &place);
             timed("texture placed in 64 MB heaps", N, 8, &place);
+        }
+    }
+}
+
+/// [`direct_pair`], and the copy [`alias`] makes for such a pair on the
+/// PC's own card (skipped without a hardware adapter): an R32_UINT texture
+/// copied straight into an R9G9B9E5 one keeps every bit of every texel.
+#[cfg(test)]
+mod alias_direct_tests {
+    use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
+    use windows::Win32::Graphics::Direct3D12::*;
+    use windows::Win32::Graphics::Dxgi::Common::*;
+    use windows::Win32::Graphics::Dxgi::*;
+    use windows::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
+    use windows::core::Interface;
+
+    #[test]
+    fn direct_pairs_are_32_bit_integers_read_as_shared_exponent_floats() {
+        assert!(super::direct_pair(42, 67));
+        assert!(super::direct_pair(43, 67));
+        assert!(!super::direct_pair(67, 42));
+        assert!(!super::direct_pair(42, 41));
+        assert!(!super::direct_pair(28, 67));
+    }
+
+    fn resource(device: &ID3D12Device, kind: D3D12_HEAP_TYPE, desc: &D3D12_RESOURCE_DESC, state: D3D12_RESOURCE_STATES) -> ID3D12Resource {
+        let heap = D3D12_HEAP_PROPERTIES { Type: kind, ..Default::default() };
+        let mut out: Option<ID3D12Resource> = None;
+        // SAFETY: plain creation.
+        unsafe { device.CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, desc, state, None, &mut out) }.expect("committed");
+        out.unwrap()
+    }
+
+    #[test]
+    fn r32_uint_is_copied_into_r9g9b9e5_bit_for_bit_on_the_card() {
+        // The default adapter, as the layer takes it; not a software one.
+        // SAFETY: plain object creation and queries on a device of our own.
+        let device = unsafe {
+            let mut device: Option<ID3D12Device> = None;
+            if D3D12CreateDevice(None, D3D_FEATURE_LEVEL_12_0, &mut device).is_err() {
+                eprintln!("SKIP: no Direct3D 12 device");
+                return;
+            }
+            let device = device.unwrap();
+            let desc = CreateDXGIFactory2::<IDXGIFactory4>(DXGI_CREATE_FACTORY_FLAGS(0))
+                .and_then(|factory| factory.EnumAdapterByLuid::<IDXGIAdapter1>(device.GetAdapterLuid()))
+                .and_then(|adapter| adapter.GetDesc1());
+            match desc {
+                Ok(desc) if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0 => {
+                    println!("card: {}", String::from_utf16_lossy(&desc.Description).trim_end_matches('\0'));
+                }
+                _ => {
+                    eprintln!("SKIP: a software adapter");
+                    return;
+                }
+            }
+            device
+        };
+        // Odd sizes and every level, as the title's views have them.
+        let (width, height, levels) = (61u32, 37u32, 3u16);
+        let texture = |format| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(width),
+            Height: height,
+            DepthOrArraySize: 1,
+            MipLevels: levels,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            ..Default::default()
+        };
+        let (written, read) = (texture(DXGI_FORMAT_R32_UINT), texture(DXGI_FORMAT_R9G9B9E5_SHAREDEXP));
+        let parts = u32::from(levels);
+        let mut rows = vec![D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); parts as usize];
+        let mut bytes = 0u64;
+        // SAFETY: a plain query into our own vector of `parts` layouts.
+        unsafe { device.GetCopyableFootprints(&written, 0, parts, 0, Some(rows.as_mut_ptr()), None, None, Some(&mut bytes)) };
+        let buffer = |size| D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+            Width: size,
+            Height: 1,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+            ..Default::default()
+        };
+        let up = resource(&device, D3D12_HEAP_TYPE_UPLOAD, &buffer(bytes), D3D12_RESOURCE_STATE_GENERIC_READ);
+        let back = resource(&device, D3D12_HEAP_TYPE_READBACK, &buffer(bytes), D3D12_RESOURCE_STATE_COPY_DEST);
+        let source = resource(&device, D3D12_HEAP_TYPE_DEFAULT, &written, D3D12_RESOURCE_STATE_COPY_DEST);
+        let target = resource(&device, D3D12_HEAP_TYPE_DEFAULT, &read, D3D12_RESOURCE_STATE_COPY_DEST);
+        // Every bit pattern a texel can hold, NaN and denormal exponents
+        // and all, laid out as the copy layouts say.
+        let texel = |level: usize, x: u32, y: u32| (x.wrapping_mul(0x9e37_79b9) ^ y.wrapping_mul(0x85eb_ca6b) ^ (level as u32).wrapping_mul(0xc2b2_ae35)).rotate_left(x % 32);
+        let mut want = vec![0u8; bytes as usize];
+        for (level, row) in rows.iter().enumerate() {
+            let f = row.Footprint;
+            for y in 0..f.Height {
+                for x in 0..f.Width {
+                    let at = row.Offset as usize + (y * f.RowPitch + x * 4) as usize;
+                    want[at..at + 4].copy_from_slice(&texel(level, x, y).to_le_bytes());
+                }
+            }
+        }
+        // SAFETY: our own upload buffer of `bytes` bytes.
+        unsafe {
+            let mut data = std::ptr::null_mut();
+            up.Map(0, None, Some(&mut data)).unwrap();
+            std::ptr::copy_nonoverlapping(want.as_ptr(), data.cast::<u8>(), want.len());
+            up.Unmap(0, None);
+        }
+        let place = |resource: &ID3D12Resource, row: &D3D12_PLACED_SUBRESOURCE_FOOTPRINT| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: a borrowed pointer the location never releases.
+            pResource: unsafe { std::mem::transmute_copy(resource) },
+            Type: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { PlacedFootprint: *row },
+        };
+        let part = |resource: &ID3D12Resource, index: u32| D3D12_TEXTURE_COPY_LOCATION {
+            // SAFETY: as above.
+            pResource: unsafe { std::mem::transmute_copy(resource) },
+            Type: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+            Anonymous: D3D12_TEXTURE_COPY_LOCATION_0 { SubresourceIndex: index },
+        };
+        // SAFETY: our own queue, list, fence and resources; every copy's
+        // states are set before it, and the card is waited for before the
+        // read-back is read.
+        unsafe {
+            let queue: ID3D12CommandQueue = device
+                .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() })
+                .unwrap();
+            let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT).unwrap();
+            let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, &allocator, None).unwrap();
+            for (index, row) in rows.iter().enumerate() {
+                list.CopyTextureRegion(&part(&source, index as u32), 0, 0, 0, &place(&up, row), None);
+            }
+            let (dest, from) = (D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_COPY_SOURCE);
+            list.ResourceBarrier(&[crate::host::transition(&source, dest, from)]);
+            // What [`super::alias`] records for a direct pair.
+            for index in 0..parts {
+                list.CopyTextureRegion(&part(&target, index), 0, 0, 0, &part(&source, index), None);
+            }
+            list.ResourceBarrier(&[crate::host::transition(&target, dest, from)]);
+            for (index, row) in rows.iter().enumerate() {
+                list.CopyTextureRegion(&place(&back, row), 0, 0, 0, &part(&target, index as u32), None);
+            }
+            list.Close().unwrap();
+            queue.ExecuteCommandLists(&[Some(list.cast().unwrap())]);
+            let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+            queue.Signal(&fence, 1).unwrap();
+            let event = CreateEventW(None, false, false, None).unwrap();
+            fence.SetEventOnCompletion(1, event).unwrap();
+            WaitForSingleObject(event, INFINITE);
+            assert!(device.GetDeviceRemovedReason().is_ok(), "the card was lost");
+            let mut data = std::ptr::null_mut();
+            back.Map(0, None, Some(&mut data)).unwrap();
+            let got = std::slice::from_raw_parts(data.cast::<u8>(), bytes as usize);
+            for (level, row) in rows.iter().enumerate() {
+                let f = row.Footprint;
+                for y in 0..f.Height {
+                    let at = row.Offset as usize + (y * f.RowPitch) as usize;
+                    let len = (f.Width * 4) as usize;
+                    assert_eq!(got[at..at + len], want[at..at + len], "level {level}, row {y}");
+                }
+            }
+            back.Unmap(0, None);
         }
     }
 }

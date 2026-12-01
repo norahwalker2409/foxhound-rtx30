@@ -47,7 +47,20 @@ static LAST: AtomicU64 = AtomicU64::new(0);
 
 fn wanted() -> bool {
     let (last, now) = (LAST.load(Ordering::Relaxed), now_ms());
-    last != 0 && now + 1 < last + QUIET_MS && (mode() != Mode::ByTurns || now / TURN_MS % 2 == 1)
+    last != 0 && now + 1 < last + QUIET_MS && (mode() != Mode::ByTurns || now / TURN_MS % 2 == 1) && by_phase()
+}
+
+/// Whether the A/B phase lets it run: in a diagnostics build `VICTORY_AB`
+/// can name `VICTORY_CARD_AWAKE` (with `VICTORY_CARD_AWAKE=1`, which starts
+/// the thread). On a card that is busy nearly all of the frame the loop only
+/// takes wave slots and power: ProjectLeonida/mandy measured the frame 2.1
+/// ms longer with it (+-0.3) on an RTX 4060 Ti busy 86-99 % of the time.
+fn by_phase() -> bool {
+    #[cfg(feature = "diagnostics")]
+    if let Some(on) = crate::ab::pick("VICTORY_CARD_AWAKE") {
+        return on;
+    }
+    true
 }
 
 /// With `VICTORY_CARD_AWAKE=turns`: this long on, this long off.
