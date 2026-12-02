@@ -841,6 +841,20 @@ namespace Onyx
             };
         }
 
+        // The programs VICTORY_PAIRED_FOR names (ProjectLeonida/mandy's LEONIDA_PAIRED_FOR, the hashes the frame
+        // listings print). Before Base, which reads it: static fields start in the order they are written.
+        static readonly string[] PairedPrograms = {
+            "ae0deeafe219c15c", "407eca669212d400", "18d957e62926ed3e", "5e3dd99e0f067aee", "57f1b81de55c2842",
+            "02384a60fda6f2d0", "339d476c267c03c7", "39998898c90889b2", "c042a10ed3428758", "c85cb6bc1cd8e2ad",
+            "c80d02ddc38ef279", "be6ce5d849d51127", "922e1d0ee1e19a85", "1f1fbd86759b3da2", "0ffd3b911e35e7d0",
+            "71883e40620a567a", "3c9d23fa83d63d43", "4031c6c05fa7ec48", "bc76c37f9fa3672b", "0a5ecfee6b79e13b",
+            "d3e5b737ea7cc150", "55d2bce91ec9abcc", "f8f712930c606707", "40bc5fd052acfdf4", "294e7cdd91ebd1f1",
+            "b7953a05b189dfc1", "a53a7977fe762268", "be14e72d86362031", "0a5d4f9047b3dce4", "8dd8d739047fe557",
+            "12b0005a30bc18a9", "2620618869072a85", "eb9a057a81d18c42", "89ed0b981f99573c", "b2711644ca5566cc",
+            "0903802745985664", "ce2378e5e8711aad", "136986812880cead", "3c196d81eca7ff15", "acf14a70f37fb012",
+            "f79824724d8e2daf", "f0aa2b1e79275592", "c4183d3cbee28e8e", "2e92491c2ae5472b",
+        };
+
         // The switch set tested on a 12 GB RTX card (see scripts\play-foxhound.ps1 for what each is).
         static readonly string[] Base = {
             "VICTORY_THIN=1", "VICTORY_JOIN_PARTS=8", "VICTORY_RELAY=2", "VICTORY_RELAY_COPY=1", "VICTORY_WIDE_BACK=1",
@@ -888,6 +902,11 @@ namespace Onyx
             // writes made 0 before the blur and the upscaler spread it as black blocks (an infinity in an image
             // kept as on the console: the water's volumetrics store one toward the sun).
             "VICTORY_AMBIENT_MOST=2", "VICTORY_NAN_GUARD=1",
+            // Onyx, from ProjectLeonida/mandy: the console wave64 compute programs that run as one console wave
+            // per host wave of 32 on NVIDIA (each thread two console lanes, every branch the wave's), before
+            // their own translation: the water, shadows and sky (TaynanGT/Vice-Tay's list) and the decal heap's
+            // block movers (white blotches when split into halves). Others only where every form refused them.
+            "VICTORY_PAIRED_FOR=" + string.Join(",", PairedPrograms),
         };
 
         // The game's motion blur downsample, its four variants (the hashes the frame listings print).

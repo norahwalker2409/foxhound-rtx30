@@ -14,7 +14,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use victory_pipeline::{Cache, Converter};
-use victory_shader::emit::{HostShader, StaticSampler, UserData};
+use victory_shader::emit::{HostShader, PixelMask, StaticSampler, UserData};
 use victory_shader::resource::RootIndexedView;
 use victory_shader::{HwStage, RootType};
 
@@ -124,6 +124,9 @@ fn build() -> [u8; 32] {
             // console's HDR range.
             "VICTORY_NAN_EXACT",
             "VICTORY_HDR_CLAMP",
+            // Whether a console wave64 program refused by every other form is tried in the paired
+            // form (the named ones, `VICTORY_PAIRED_FOR`, are keyed on their own: `paired_key`).
+            "VICTORY_PAIRED_LANES",
             "VICTORY_LDS_LOOP_ATOMICS",
             "VICTORY_LDS_BOUNDS",
             // The water's two switches pick the form too: a cache made with
@@ -196,6 +199,13 @@ pub fn precompile(container: &[u8]) -> Result<bool, String> {
 /// The translation of a console shader container, from the cache when
 /// there is one.
 pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
+    host_shader_as(container, None)
+}
+
+/// [`host_shader`], or with `mask` the translation of a pixel shader container for draws under
+/// the console's sample mask, in that form (`victory_shader::emit::with_pixel_mask`), cached
+/// apart from its plain one ([`mask_key`]).
+pub(crate) fn host_shader_as(container: &[u8], mask: Option<PixelMask>) -> Result<HostShader, String> {
     // Programs the run's title profile names as addressing shared memory past their own size
     // (role `lds_unbounded`, `VICTORY_LDS_UNBOUNDED=0`: bounded as every other) translate
     // without the bound. (After pull request 378, Excaliburcccc; the finding of
@@ -212,18 +222,124 @@ pub(crate) fn host_shader(container: &[u8]) -> Result<HostShader, String> {
             crate::title::plays(&format!("{id:016x}"), "lds_unbounded")
         }
     };
+    // Programs the run names for the paired form (`VICTORY_PAIRED_FOR`) take it before their own
+    // translation, cached apart (`paired_key`). (Hashed only when the list names any.)
+    let paired = paired_first(container);
     let translate = |c: &[u8]| {
         let emit = || victory_shader::emit::translate(c).map_err(|e| e.to_string());
-        if unbounded(c) { victory_shader::emit::with_lds_unbounded(emit) } else { emit() }
+        let emit = || if unbounded(c) { victory_shader::emit::with_lds_unbounded(emit) } else { emit() };
+        let emit = || if paired { victory_shader::emit::with_paired_first(emit) } else { emit() };
+        match mask {
+            Some(mask) => victory_shader::emit::with_pixel_mask(mask, emit),
+            None => emit(),
+        }
     };
     let shader = match CACHE.get() {
-        Some(cache) => cached(cache, &build(), container, translate),
+        Some(cache) => cached(cache, &mask_key(paired_key(build(), paired), mask), container, translate),
         None => translate(container),
     }?;
     // Its static samplers into the list every process makes them from.
     #[cfg(windows)]
     crate::pipeline::samplers::know(&shader.static_samplers);
     Ok(shader)
+}
+
+/// The programs `VICTORY_PAIRED_FOR=<hash>,<hash>` names: hashes as the log and the frame
+/// listings name shaders (the first 16 hex digits of the container's BLAKE3), or their
+/// beginnings from 8 digits on, separated by commas. What is not that is left out and returned
+/// second, to be said in the log. Pure, for testing.
+fn parse_names(value: Option<&str>) -> (Vec<String>, Vec<String>) {
+    value
+        .unwrap_or_default()
+        .split(',')
+        .map(|h| h.trim().to_ascii_lowercase())
+        .filter(|h| !h.is_empty())
+        .partition(|h| (8..=64).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether `container` is a program `VICTORY_PAIRED_FOR` names: it takes the paired form
+/// (`victory_shader::emit::with_paired_first`) before its own translation, also where that one
+/// translates it as it is; refused, it goes the usual way. Unset or `0`: none. Only console
+/// wave64 compute programs on a host of 32-lane waves have the form; naming another changes
+/// nothing but its place in the cache ([`paired_key`]). After ProjectLeonida/mandy's
+/// `LEONIDA_PAIRED_FOR` (GPL-3.0; edsuuu/VI-BR-PORT's `VICTORY_WAVE_PAIRED_FOR` before it).
+fn paired_first(container: &[u8]) -> bool {
+    static NAMED: OnceLock<Vec<String>> = OnceLock::new();
+    let named = NAMED.get_or_init(|| {
+        let value = std::env::var("VICTORY_PAIRED_FOR").ok().filter(|v| v.trim() != "0");
+        let (named, refused) = parse_names(value.as_deref());
+        if !refused.is_empty() {
+            tracing::warn!(?refused, "VICTORY_PAIRED_FOR: not shader hashes (8 to 64 hex digits each): left out");
+        }
+        if !named.is_empty() {
+            tracing::info!(programs = named.len(), "these programs are translated in the paired form first");
+        }
+        named
+    });
+    if named.is_empty() {
+        return false;
+    }
+    let hash = blake3::hash(container).to_hex();
+    named.iter().any(|h| hash.starts_with(h.as_str()))
+}
+
+/// The cache's key for a translation of a program named for the paired form ([`paired_first`]):
+/// `build` itself for every other program (its entry stays good whatever the list says), one of
+/// its own for the named ones.
+fn paired_key(build: [u8; 32], paired: bool) -> [u8; 32] {
+    if !paired {
+        return build;
+    }
+    let mut hash = blake3::Hasher::new();
+    hash.update(&build);
+    hash.update(b"the paired form first");
+    *hash.finalize().as_bytes()
+}
+
+/// The cache's key for a translation in the masked form `mask` ([`host_shader_as`]): `key`
+/// itself for the plain one (its entries stay good), one of its own for each form, by the
+/// row the position is read from, so that the masked and the plain translation of a program
+/// never share an entry. (The translator reads no switch for the masked form, and no
+/// translation changes with it.) After ProjectLeonida/mandy.
+fn mask_key(key: [u8; 32], mask: Option<PixelMask>) -> [u8; 32] {
+    let Some(mask) = mask else {
+        return key;
+    };
+    let mut hash = blake3::Hasher::new();
+    hash.update(&key);
+    hash.update(b"pixel program under the console's sample mask");
+    hash.update(&mask.position_row.map_or(u64::MAX, u64::from).to_le_bytes());
+    *hash.finalize().as_bytes()
+}
+
+#[test]
+fn the_masked_form_never_shares_a_key_with_the_plain_one() {
+    let mut seen = Vec::new();
+    for build in [[0u8; 32], [7u8; 32]] {
+        for paired in [false, true] {
+            let plain = paired_key(build, paired);
+            assert_eq!(mask_key(plain, None), plain);
+            seen.push(plain);
+            for position_row in [None, Some(0), Some(1), Some(7)] {
+                seen.push(mask_key(plain, Some(PixelMask { position_row })));
+            }
+        }
+    }
+    let mut unique = seen.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), seen.len());
+}
+
+#[test]
+fn paired_names_are_hashes_and_their_beginnings() {
+    let (named, refused) = parse_names(Some(" AE0DEEAFE219C15C, 407eca66 ,xyz,1234567,"));
+    assert_eq!(named, ["ae0deeafe219c15c", "407eca66"]);
+    assert_eq!(refused, ["xyz", "1234567"]);
+    assert_eq!(parse_names(None), (Vec::new(), Vec::new()));
+    let build = [7u8; 32];
+    assert_eq!(paired_key(build, false), build);
+    assert_ne!(paired_key(build, true), build);
 }
 
 /// Whether the title profile's `lds_unbounded` programs translate without the shared-memory

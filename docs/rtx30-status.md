@@ -60,7 +60,8 @@ barriers must count copies as writes.
 Read again at b41763227 (origin/main of 2026-12-03). Testers rate its picture well above
 foxhound's: the difference is not a better translator overall (the same code base) but a set
 of guards around what the translation cannot reproduce without the console's rays, its NaN
-behaviour and its HDR formats, plus the paired form for wave64 programs (below, not yet here).
+behaviour and its HDR formats, plus the paired form for wave64 programs and the console's
+sample mask (both below).
 Taken from it (GPL-3.0-or-later, each credited where it is in the code):
 
 | Change | Where | Default |
@@ -88,6 +89,29 @@ to `local waves (APPROXIMATE)`, where each half-wave gets results of its own: th
 masks (the player's cap black in sunlight), the light clustering (each half of a cell gets
 half the lights), the decal heap's defragmentation (white blotches) and particle emitters
 dropped. mandy names 44 programs for it (`LEONIDA_PAIRED_FOR`).
+
+Taken here (`victory-shader` `emit/paired.rs`, `emit::paired`): the 44 programs are named by
+the launcher (`VICTORY_PAIRED_FOR`) and take the form first, cached apart from their usual
+translation; any other console wave64 compute program takes it only where every other form
+refuses it, so nothing that translated before changes. Groups of several console waves take
+the console thread from the host's flat id, every per-lane branch is made wave-wide first, and
+the form is refused for dispatches counted in threads, groups that are not whole console waves,
+shared-memory operations it does not pair, and several waves with barriers that not every way
+passes. `VICTORY_PAIRED_LANES=0` turns it off. Checked on the RTX 3060 with mandy's fixtures
+(`paired_tests`: shared memory, barriers, readlane, bpermute, ballots, f16 sums, 8x8 groups:
+15 of 15 as the console computes them).
+
+**The console's sample mask** (mandy, after trustno1-coder/VIctory-NVIDIA 0938dd9): newer
+lists' slot 0x470 is `OMSetSampleMaskX(u64)`, ignored until now. The title fades an object
+between its levels of detail by drawing both with complementary masks, a pixel of each 2x2 quad
+more every few frames; ignored, both drew every pixel and the object flickered while it faded.
+A host pipeline has no per-pixel mask, so a draw under a mask that leaves pixels out takes its
+pipeline's masked twin: the pixel program translated again with a discard at entry where the
+pixel's bit (sample 0 of each pixel) is clear in a root constant (`USER_PIXEL_MASK`), and
+without the early depth test. The twin is made on the first such draw, before it is recorded;
+its translation is cached apart. A graphics pipeline set brings every pixel back. Checked on the
+RTX 3060 and WARP (`a_pixel_mask_draws_only_its_pixels_of_each_quad`: complementary masks
+cover every pixel once). `VICTORY_SAMPLE_MASK=0`: ignored, as before. Not seen in play yet.
 
 ## 2026-12-02: pass groups measured, ProjectLeonida/mandy read, the title's settings file
 

@@ -179,6 +179,12 @@ impl Pending {
         for s in &shaders {
             key.update(s.stage.as_bytes());
             key.update(s.hash.as_bytes());
+            // A masked twin (`Shader::masked`) has the title shader's hash: its form tells them
+            // apart (the plain key stays as it was).
+            if let Some(mask) = s.mask {
+                key.update(b"masked");
+                key.update(&mask.position_row.map_or(u64::MAX, u64::from).to_le_bytes());
+            }
         }
         key.update(graphics.as_ref().map(|g| g.describe()).unwrap_or_default().as_bytes());
         let face_shapes = face_shapes_first_use() && shaders.iter().any(|s| crate::title::plays(&s.hash, "face_shapes"));
@@ -402,6 +408,23 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
 fn face_shapes_first_use() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("VICTORY_FACE_SHAPES_FIRST_USE").is_none_or(|v| v != "0"))
+}
+
+/// The pipeline with a pixel shader for the console's sample mask (`super::host_pipeline_masked`):
+/// its first build is finished before the draw is recorded (drawn with the title's pipeline
+/// while the twin is made, both levels of a fade would write the same pixels). After
+/// ProjectLeonida/mandy's `masked_for`.
+pub(crate) fn masked_ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
+    if p.left_out.is_some() {
+        return None;
+    }
+    if !p.used.load(Ordering::Relaxed) && !p.used.swap(true, Ordering::Relaxed) {
+        super::library::note_used(&p.key);
+    }
+    if p.made.get().is_none() {
+        p.make();
+    }
+    p.made.get()?.as_ref()
 }
 
 /// Makes `p` on this thread if it is not made yet (waiting for a worker

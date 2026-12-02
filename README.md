@@ -36,6 +36,13 @@ laptop card and 16 GB of RAM are the next to try).
   white floors indoors, white specks in rooms); rooms seen toward a window are less blown out; and motion blur is off
   (launcher row **Motion blur**: made for 30 frames a second, it smears and blocks on camera turns). The first start
   after updating translates the shaders again.
+- **The paired form for wave64 programs** (after ProjectLeonida/mandy): a console wave of 64 runs as one 32-lane
+  host wave, each thread two console lanes, so wave-wide results are exact where the usual fallback split them in
+  halves (shadow masks, light clustering, decal defragmentation, particle emitters). mandy's 44 programs take it
+  first; others only where no other form translates them (`VICTORY_PAIRED_LANES=0` turns it off).
+- **The console's sample mask** (after mandy): the title fades objects between levels of detail by drawing both
+  with complementary 2x2 masks; ignored, both drew every pixel and flickered. Draws under a mask now take a twin
+  pixel shader that discards the pixels the mask leaves out (`VICTORY_SAMPLE_MASK=0` turns it off).
 - **The title's memory in sections of 16 MiB** (after mandy) instead of one of 6 GiB with about 100,000 views,
   which Windows walks at every map and unmap (mandy measured 111.6 -> 94.4 ms a frame on its PC).
 - **Aliased textures copied texture to texture** (after ProjectLeonida/mandy), checked bit for bit on the card.
@@ -92,9 +99,10 @@ Known: black textures on NVIDIA in some places (upstream issue #105) are not fix
   built from; and [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its forks, which foxhound grew from.
 - [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy): texture-to-texture alias copies, its picture
   fixes (NaN tests by their bits, the HDR clamp, the NaN guard, the bounds of reflections and particle light, motion
-  blur off) and memory sections, and its measurements on NVIDIA cards, which settled what not to try; with the
-  projects it took them from, credited in the code (voidopcode/vilocity, aki-gta6/aki-runtime, KyleS98/VIctory-Neo,
-  felicienradio/cold-project-vi, Fayberr, LooperSalty).
+  blur off), memory sections, the paired form for wave64 programs with its list of programs, the console's sample
+  mask, and its measurements on NVIDIA cards, which settled what not to try; with the projects it took them from,
+  credited in the code (voidopcode/vilocity, aki-gta6/aki-runtime, KyleS98/VIctory-Neo, felicienradio/cold-project-vi,
+  Fayberr, LooperSalty, TaynanGT/Vice-Tay, trustno1-coder/VIctory-NVIDIA).
 - [Lanza17/VIctory-GTX1060-ES](https://github.com/Lanza17/VIctory-GTX1060-ES) (from ToLIManl/VIctory-Hydra and
   HSgod's ps5-fpsunlocker-gta6): the title's code sites behind `SHADOW_RES` and `LOW_VOLUMETRIC`.
 - [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) by dashdogy (MIT): shipped unmodified as `winmm.dll`.

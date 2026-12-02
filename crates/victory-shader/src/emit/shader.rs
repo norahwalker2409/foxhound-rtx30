@@ -144,6 +144,28 @@ pub const USER_DISPATCH_THREADS_X: u32 = 0x106;
 /// [`USER_RT_TOP`] + 1: its bits from 32 up. A lifted query runs only where the structure its walk
 /// names is that one (else the walk's own way), so a binding that is not the walk's is never traced.
 pub const USER_RT_TOP: u32 = 0x107;
+/// `RootType::Other` code of a user-data dword the host sets for a pixel program translated for
+/// draws under the console's sample mask (`lower::with_pixel_mask`): the pixels of each 2x2 quad
+/// the mask keeps ([`quad_pixels`]), bit `i` for the pixel at quad place `i` ([`quad_place`]).
+pub const USER_PIXEL_MASK: u32 = 0x10a;
+
+/// The pixels of a 2x2 quad that the console's 64-bit sample mask (`OMSetSampleMaskX`) keeps, as
+/// [`USER_PIXEL_MASK`] holds them: bit `i` is sample 0 of pixel `i`, whose 16 samples are bits
+/// `16 * i` to `16 * i + 15` (as RDNA's `PA_SC_AA_MASK_X0Y0_X1Y0` and `_X0Y1_X1Y1` hold them, in
+/// that order). `None` when it keeps all four pixels: a draw without a mask, for the host. Pure.
+/// From ProjectLeonida/mandy (after trustno1-coder/VIctory-NVIDIA 0938dd9).
+pub fn quad_pixels(mask: u64) -> Option<u32> {
+    let pixels = (0..4).fold(0u32, |m, i| m | (((mask >> (16 * i)) & 1) as u32) << i);
+    (pixels != 0xf).then_some(pixels)
+}
+
+/// The place in its 2x2 quad of the pixel at render-target pixel `(x, y)`, as the masked pixel
+/// program finds it from `SV_Position` (whose x and y are the pixel's centre, `x + 0.5`): the
+/// bit of [`USER_PIXEL_MASK`] that keeps it. Pure: what the translated program computes, for
+/// testing.
+pub fn quad_place(x: f32, y: f32) -> u32 {
+    (x as u32 & 1) | (y as u32 & 1) << 1
+}
 
 /// `ShaderFlags` bits (metadata) and their `SFI0` feature bits.
 pub(crate) mod flags {

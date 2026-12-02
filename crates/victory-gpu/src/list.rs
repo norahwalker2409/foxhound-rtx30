@@ -1975,6 +1975,50 @@ extern "system" fn allocate_upload(this: This, size: u64, alignment: u64) -> *mu
     at
 }
 
+/// Newer lists' 0x470 `OMSetSampleMaskX(mask)`, from the title's state flush: which samples of
+/// each pixel of a 2x2 quad the draws after it may write, 16 bits a pixel (the console's
+/// `PA_SC_AA_MASK_X0Y0_X1Y0` and `_X0Y1_X1Y1`). The title fades between an object's levels of
+/// detail with it: the two levels are drawn with complementary masks, a pixel of each quad more
+/// every few frames. Ignored, both levels drew every pixel and the object flickered between them
+/// while it faded.
+///
+/// The host's targets have one sample, so a pixel is kept by its sample 0 bit
+/// (`victory_shader::emit::quad_pixels`). A host pipeline's sample mask is per sample and the
+/// same for every pixel, so a draw under a mask that leaves pixels out takes its pipeline's
+/// masked twin, whose pixel shader discards them by a dword of its root constants
+/// (`victory_shader::emit::USER_PIXEL_MASK`, `State::graphics_pipeline`); the twin is made on the
+/// first such draw, before the draw is recorded. Draws without a pixel shader (depth only) are
+/// not masked. The first mask that leaves pixels out is logged.
+///
+/// `VICTORY_SAMPLE_MASK=0`: ignored, as before.
+///
+/// From ProjectLeonida/mandy, after trustno1-coder/VIctory-NVIDIA 0938dd9 ("Sample mask: masked
+/// draws discard the pixels OMSetSampleMaskX leaves out", GPL-3.0-or-later).
+extern "system" fn sample_mask_x(this: This, mask: u64) {
+    if !sample_mask_on() {
+        return;
+    }
+    #[cfg(windows)]
+    with_binding(this, |state| state.set_sample_mask(mask));
+    #[cfg(not(windows))]
+    let _ = this;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static SEEN: AtomicBool = AtomicBool::new(false);
+    if victory_shader::emit::quad_pixels(mask).is_some() && !SEEN.swap(true, Ordering::Relaxed) {
+        tracing::info!(
+            mask = format_args!("{mask:#018x}"),
+            "a sample mask that leaves pixels out: draws under it discard those pixels (VICTORY_SAMPLE_MASK=0: ignored)"
+        );
+    }
+}
+
+/// Whether the title's sample mask is followed ([`sample_mask_x`]); on unless
+/// `VICTORY_SAMPLE_MASK=0`.
+fn sample_mask_on() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_SAMPLE_MASK").is_none_or(|v| v != "0"))
+}
+
 /// Draw state the host has no use for (root signatures: ours come with
 /// the pipeline; depth order and shading rate hints): any arguments,
 /// nothing returned.
@@ -2771,12 +2815,10 @@ const fn newer_slot(slot: usize) -> usize {
 
 /// Methods only newer titles' lists have. 0x490: the enhanced barrier
 /// `(group count, groups)`, with 16-byte groups `(type, count, barriers)`
-/// and 40-byte buffer barriers. 0x470 `(u64)`, called from a title's state
-/// flush with its result unused.
-/// shortcut: 0x470's purpose is unknown; ignored until a title shows it
-/// matters.
+/// and 40-byte buffer barriers. 0x470 `(u64)`: `OMSetSampleMaskX`, called from a title's state
+/// flush ([`sample_mask_x`]).
 const NEWER_METHODS: [(usize, *const ()); 3] = [
-    (142, ignored_state as *const ()),
+    (142, sample_mask_x as *const ()),
     (146, barrier_groups as *const ()),
     (148, allocate_upload as *const ()),
 ];
