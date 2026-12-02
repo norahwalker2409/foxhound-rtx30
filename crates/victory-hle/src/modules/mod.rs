@@ -34,6 +34,7 @@ pub mod storage;
 #[cfg(windows)]
 pub mod topology;
 pub mod xasync;
+pub mod xboxbvh;
 pub mod xg;
 pub mod xgame;
 pub mod xgameruntime;

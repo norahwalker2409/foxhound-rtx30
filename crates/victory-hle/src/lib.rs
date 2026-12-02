@@ -16,8 +16,10 @@ mod image_watch;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::frame_phase;
 #[cfg(all(windows, feature = "diagnostics"))]
-pub use victory_gpu::ab_pick;
+pub use victory_gpu::switched as ab_pick;
 pub use victory_gpu::frames_begun;
+#[cfg(windows)]
+pub use victory_gpu::reserve_upload_space;
 
 pub mod modules;
 mod registry;

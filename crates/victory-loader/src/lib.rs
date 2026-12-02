@@ -29,6 +29,7 @@ pub mod memstat;
 pub mod detail;
 pub mod engine;
 pub mod frame_rate;
+pub mod patch_groups;
 pub mod prepare;
 pub(crate) mod publish;
 pub mod resolve;
@@ -65,7 +66,7 @@ pub use threads::disable_thread_calls;
 pub use thunks::{UnimplementedPolicy, unimplemented_call_count};
 #[cfg(windows)]
 pub use windows::{
-    BindReport, LoadedImage, MissingImport, WithTitleDlls, load, load_title_dll, load_title_dlls,
+    BindReport, LoadedImage, MissingImport, WithTitleDlls, file_in, load, load_title_dll, load_title_dlls,
 };
 
 /// `DLL_PROCESS_ATTACH`, for TLS callbacks.
