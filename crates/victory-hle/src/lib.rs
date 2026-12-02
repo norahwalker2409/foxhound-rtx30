@@ -15,6 +15,8 @@ mod host;
 mod image_watch;
 #[cfg(all(windows, feature = "diagnostics"))]
 pub use victory_gpu::frame_phase;
+#[cfg(all(windows, feature = "diagnostics"))]
+pub use victory_gpu::ab_pick;
 pub use victory_gpu::frames_begun;
 
 pub mod modules;

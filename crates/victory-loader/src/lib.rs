@@ -24,6 +24,9 @@
 #[cfg(windows)]
 mod console_insn;
 mod crash;
+#[cfg(all(windows, feature = "diagnostics"))]
+pub mod memstat;
+pub mod detail;
 pub mod engine;
 pub mod frame_rate;
 pub mod prepare;

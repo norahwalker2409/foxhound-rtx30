@@ -319,6 +319,16 @@ pub fn run(
         unsafe {
             victory_loader::engine::apply_asked(image.base(), size)
         };
+        // The title's level of detail and culling (VICTORY_LOD_SCALE,
+        // VICTORY_SMALL_CULL, VICTORY_VEHICLE_LOD_BIAS; off without them);
+        // in a diagnostics build VICTORY_AB can turn them on and off.
+        #[cfg(all(windows, feature = "diagnostics"))]
+        victory_loader::detail::set_phases(victory_hle::ab_pick);
+        #[cfg(windows)]
+        // SAFETY: as above.
+        unsafe {
+            victory_loader::detail::apply_asked(image.base(), size)
+        };
     }
     // The frame rate (VICTORY_FRAME_INTERVAL_MS, off without it): our frame
     // clock ticks at that interval (victory-gpu), and the title is given
@@ -380,6 +390,7 @@ pub fn run(
 fn diagnostics(image: &victory_loader::LoadedImage, cfg: &victory_core::Config) {
     victory_loader::dump_stacks_on_schedule();
     victory_loader::profile_on_schedule(victory_hle::frame_phase);
+    victory_loader::memstat::memory_on_schedule();
     victory_hle::modules::audio::capture::start();
     watch(image.base(), image.info().size_of_image as usize);
     timers(image.base(), image.info().size_of_image as usize);

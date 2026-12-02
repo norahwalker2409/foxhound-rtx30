@@ -209,3 +209,25 @@ DLSS through MFG Unlocker (memory may not fit on 6 GB).
 5. Black-texture mitigation (finding 4), starting with the unused slot range.
 6. XeSS frame generation in the layer (Intel XeSS SDK 3, needs XeLL too), only if MFG Unlocker's
    XeSS mode looks better than FSR 3 on these cards; MRSEEO/VIctory-Intel-Arc has a start.
+
+## Level of detail and culling in the title's code (2026-12-02)
+
+`crates/victory-loader/src/detail.rs`: `VICTORY_LOD_SCALE` (0.05-1.0; the distance detailed models
+reach, `clamp(s,0,1)*950+50` m), `VICTORY_SMALL_CULL` (0.25-16), `VICTORY_VEHICLE_LOD_BIAS` (-2..4),
+set where `CSettingsManager::ApplySettings` (+0x22434a0) copies them into the engine's globals, and kept
+there twice a second (the title stores 1.0 again some 40 s in). The places are ToLIManl/VIctory-Hydra's,
+by way of American Victory, anoyarou/VIctory-RDNA4-linux and lobomfz/VIctory-xmem (df5e808, GPL-3.0);
+checked byte for byte against 1.0.2.1 here. In a diagnostics build `VICTORY_AB` can name them (the title's
+own value in the phases they are off). Hydra reported an RTX 3060 at 0.35 / 2.5 / 0.5: world draws
+4,069 -> 2,674, median 17.4 -> 21.7 fps.
+
+Correction to the settings file note above: trustno1-coder/VIctory-NVIDIA#446 measured the settings file
+route working on an RTX 3060 (`lodScale` 0.6, `grassLod` 0.4: 5,945 -> 4,212 draws at one spot). The two
+runs here were at other places and the motion blur programs are bound whether or not it blurs, so they did
+not show that the file is ignored; the switches above do not depend on it either way.
+
+Memory (diagnostics builds): `crates/victory-loader/src/memstat.rs` says every 30 s
+(`VICTORY_MEMSTAT_S`) what is in RAM and committed, at the title's addresses or not, mapped or private.
+Read from Task Manager's counters while playing the release build (2026-12-02, RTX 3060, Series S,
+DLSS 3x): working set 19.3 GB, of it 12.6 GB private (Task Manager's "Memory" column); 25.2 GB committed;
+the title itself asks for about 9.8 GB.

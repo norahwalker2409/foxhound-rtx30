@@ -91,6 +91,14 @@ pub mod streamline;
 mod switch;
 #[cfg(all(windows, feature = "diagnostics"))]
 mod ab;
+
+/// Whether `switch` is on in the A/B phase now (`VICTORY_AB`); `None` when
+/// the A/B run does not name it. For switches read outside this crate (the
+/// loader's level-of-detail ones).
+#[cfg(all(windows, feature = "diagnostics"))]
+pub fn ab_pick(switch: &str) -> Option<bool> {
+    ab::pick(switch)
+}
 #[cfg(windows)]
 mod tdr;
 #[cfg(windows)]
