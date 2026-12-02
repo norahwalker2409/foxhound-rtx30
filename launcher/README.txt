@@ -44,10 +44,10 @@ Start
                         are kept (several GB). Choose another drive if C:
                         is short of room.
 5. Choose your settings and press Play.
-   "Recommended settings" checks this PC (graphics card and its memory,
-   monitor, RAM, processor threads, Windows' GPU scheduling), shows what it
-   would set, and sets it only if you agree. Only a 12 GB card with 32 GB of
-   RAM was measured; for other hardware its choices are rules, not tests.
+   The preset (Auto, Low, Medium, High) sets the rest: Auto looks at the
+   graphics card and the processor at every start and takes the preset
+   that suits them. Only a 12 GB card with 32 GB of RAM was measured; for
+   other hardware its choices are rules, not tests.
 6. "Getting ready": the program's shaders are translated (a few minutes,
    once per version of Onyx) and the pipelines earlier runs used are
    compiled (seconds; minutes after an update of Onyx or of the graphics

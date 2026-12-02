@@ -206,8 +206,53 @@ void clear_air(uint3 at : SV_DispatchThreadID) {
     float far = float(at.z) / float(d);
     float cap = air * lerp(dot(cells[CELLS].rgb, LUMA), dot(seen_there, LUMA), far);
     float3 c = scattered[at];
+    // A cell that holds no number (NaN) or an infinity (its exponent bits all set) is added up
+    // along every view ray through it, and the upscaler shows a NaN as black (a black sun, black
+    // or white patches). No comparison with a NaN holds, so the cap below let it through: such a
+    // cell is no light. (As ProjectLeonida/mandy has it, after voidopcode/vilocity bf68945,
+    // GPL-3.0.) The same pass bounds the light of transparent surfaces and particles
+    // (`VICTORY_AMBIENT_ALPHA`, with `air` its multiple).
+    if (any((asuint(c) & 0x7f800000u) == 0x7f800000u)) { scattered[at] = float3(0.0, 0.0, 0.0); return; }
     float has = dot(c, LUMA);
     if (has > cap) scattered[at] = c * (cap / has);
+}
+#endif
+
+#ifdef GUARD_REFLECT
+// The reflections the title keeps from frame to frame (`CS_UpdateHistory`'s
+// R32_UINT image of R9G9B9E5), right after it writes them: no brighter than
+// `air` times the room's light, and a colour more than twice as strong in one
+// channel as its grey pulled towards that grey (nothing lit by the scene does
+// that; a missed ray's sky or a stale history does). Without rays every
+// glossy texel holds the sky of its missed ray: eyes glowed white and wooden
+// floors indoors had an oily white sheen. (`VICTORY_REFLECT_MOST`; from
+// ProjectLeonida/mandy, after maren-halv/VIctory-DXR 6c30d58, GPL-3.0.)
+RWTexture2D<uint> history : register(u0);
+float3 unpack(uint v) {
+    return float3(v & 511, (v >> 9) & 511, (v >> 18) & 511) * exp2(float(v >> 27) - 24.0);
+}
+uint pack(float3 c) {
+    c = clamp(c, 0.0, 65408.0);
+    float top = max(c.r, max(c.g, c.b));
+    int e = clamp(int(floor(log2(max(top, 1e-9)))) + 16, 0, 31);
+    float scale = exp2(float(24 - e));
+    if (top * scale >= 511.5) { e = min(e + 1, 31); scale = exp2(float(24 - e)); }
+    uint3 m = min(uint3(c * scale + 0.5), 511u);
+    return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
+}
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void guard_reflect(uint3 at : SV_DispatchThreadID) {
+    uint w, h;
+    history.GetDimensions(w, h);
+    if (at.x >= w || at.y >= h) return;
+    float3 c = unpack(history[at.xy]);
+    float y = dot(c, LUMA);
+    float peak = max(c.r, max(c.g, c.b));
+    c = lerp(c, y.xxx, saturate((peak / max(y, 1e-6) - 2.0) * 0.5));
+    float cap = air * max(dot(cells[CELLS].rgb, LUMA), 0.05);
+    if (y > cap) c *= cap / y;
+    history[at.xy] = pack(c);
 }
 #endif
 
@@ -1060,7 +1105,7 @@ void main(uint3 id : SV_DispatchThreadID) {
 
 /// The ambient passes: the `#define` that selects a pass's part of [`AMBIENT`], and its entry.
 #[allow(dead_code)]
-pub(crate) const AMBIENT_PASSES: [(&str, &str); 8] = [
+pub(crate) const AMBIENT_PASSES: [(&str, &str); 9] = [
     ("KEEP", "keep"),
     ("KEEP", "mean"),
     ("PLACE", "place"),
@@ -1069,6 +1114,7 @@ pub(crate) const AMBIENT_PASSES: [(&str, &str); 8] = [
     ("AIR", "clear_air"),
     ("REFLECT", "reflect_light"),
     ("RAISE", "keep_depth"),
+    ("GUARD_REFLECT", "guard_reflect"),
 ];
 
 /// [`AMBIENT`] as one pass compiles it (`ambient.rs`).

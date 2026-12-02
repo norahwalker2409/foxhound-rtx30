@@ -29,6 +29,15 @@ laptop card and 16 GB of RAM are the next to try).
   generation; also offered: DLSS 2x, AMD FSR 3 2x, Lossless Scaling, Off (to see the rendered frame rate).
 - **No keep-awake loop on cards that are the limit:** on the RTX 3060 frames were 2-3 ms shorter without it, and
   the card draws less power.
+- **Picture fixes from ProjectLeonida/mandy:** the shaders' NaN tests are made so that NVIDIA's compiler cannot fold
+  them away (a NaN let through grew into black blocks in the temporal filters); colours are held to the range the
+  console's HDR formats hold (black sun, black glitter on water and bright sky); a NaN a shader writes becomes 0; the
+  reflections' history and the light of particles and glass are bounded by the light around (white eyes and oily
+  white floors indoors, white specks in rooms); rooms seen toward a window are less blown out; and motion blur is off
+  (launcher row **Motion blur**: made for 30 frames a second, it smears and blocks on camera turns). The first start
+  after updating translates the shaders again.
+- **The title's memory in sections of 16 MiB** (after mandy) instead of one of 6 GiB with about 100,000 views,
+  which Windows walks at every map and unmap (mandy measured 111.6 -> 94.4 ms a frame on its PC).
 - **Aliased textures copied texture to texture** (after ProjectLeonida/mandy), checked bit for bit on the card.
 - **Light cards send each part of a frame alone** (`VICTORY_JOIN_PARTS=1`): 8-10 % shorter frames on the RTX 3060.
 - **Smaller textures for small cards** ("Texture size", Auto: up to 1024 pixels under 6.5 GB of card memory, 2048
@@ -81,8 +90,11 @@ Known: black textures on NVIDIA in some places (upstream issue #105) are not fix
 
 - [foxhound](https://github.com/readmet3xt-lab/foxhound) by readmet3xt-lab: the layer and the launcher Onyx is
   built from; and [VIctory](https://github.com/Marvisak/VIctory) by Marvisak and its forks, which foxhound grew from.
-- [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy): texture-to-texture alias copies, and its
-  measurements on NVIDIA cards, which settled what not to try.
+- [ProjectLeonida/mandy](https://github.com/ProjectLeonida/mandy): texture-to-texture alias copies, its picture
+  fixes (NaN tests by their bits, the HDR clamp, the NaN guard, the bounds of reflections and particle light, motion
+  blur off) and memory sections, and its measurements on NVIDIA cards, which settled what not to try; with the
+  projects it took them from, credited in the code (voidopcode/vilocity, aki-gta6/aki-runtime, KyleS98/VIctory-Neo,
+  felicienradio/cold-project-vi, Fayberr, LooperSalty).
 - [Lanza17/VIctory-GTX1060-ES](https://github.com/Lanza17/VIctory-GTX1060-ES) (from ToLIManl/VIctory-Hydra and
   HSgod's ps5-fpsunlocker-gta6): the title's code sites behind `SHADOW_RES` and `LOW_VOLUMETRIC`.
 - [MFG Unlocker](https://github.com/dashdogy/MFG-Unlocker) by dashdogy (MIT): shipped unmodified as `winmm.dll`.

@@ -838,6 +838,64 @@ fn v_cmp_lg_is_false_for_nan() {
     }
 }
 
+/// Every f32 compare answers a NaN as the console does (the ordered ones false, the
+/// unordered ones true), the NaN told by its bits (`VICTORY_NAN_EXACT`, on): the NVIDIA
+/// driver compiles under fast math and may fold an unordered fcmp's NaN case away, and the
+/// title's NaN guards are such compares.
+#[test]
+fn v_cmp_f32_answers_a_nan_as_the_console() {
+    let f = f32::to_bits;
+    let values: &[u32] = &[
+        f(1.0),
+        f(2.0),
+        f(-0.0),
+        f(0.0),
+        f32::INFINITY.to_bits(),
+        f32::NAN.to_bits(),
+        0x7FFF_FFFF, // NVIDIA's NaN
+        0xFFC0_0000, // a negative quiet NaN
+        0x7F80_0001, // a signalling NaN
+    ];
+    let ops: [(u16, &str, fn(f32, f32) -> bool); 16] = [
+        (0x000, "f", |_, _| false),
+        (0x001, "lt", |a, b| a < b),
+        (0x002, "eq", |a, b| a == b),
+        (0x003, "le", |a, b| a <= b),
+        (0x004, "gt", |a, b| a > b),
+        (0x005, "lg", |a, b| a < b || a > b),
+        (0x006, "ge", |a, b| a >= b),
+        (0x007, "o", |a, b| !a.is_nan() && !b.is_nan()),
+        (0x008, "u", |a, b| a.is_nan() || b.is_nan()),
+        (0x009, "nge", |a, b| !(a >= b)),
+        (0x00a, "nlg", |a, b| !(a < b || a > b)),
+        (0x00b, "ngt", |a, b| !(a > b)),
+        (0x00c, "nle", |a, b| !(a <= b)),
+        (0x00d, "neq", |a, b| a != b),
+        (0x00e, "nlt", |a, b| !(a < b)),
+        (0x00f, "tru", |_, _| true),
+    ];
+    let mut inputs = Vec::new();
+    for &a in values {
+        for &b in values {
+            inputs.push([a, b, 0, 0]);
+        }
+    }
+    for (op, what, reference) in ops {
+        // v_cmp_<what>_f32_e64 s20, v1, v2; v_cndmask_b32_e64 v0, 0, 1, s20
+        let mut body = vop3(op, 20, vgpr(1), vgpr(2), 0x80).to_vec();
+        body.extend_from_slice(&vop3(0x101, 0, 0x80, 0x81, sgpr(20)));
+        let shader = build_valu_cs(&body);
+        run_cases(&shader, &inputs, |backend, _, inp, got| {
+            let want = u32::from(reference(f32::from_bits(inp[0]), f32::from_bits(inp[1])));
+            assert_eq!(
+                got, want,
+                "{backend}: v_cmp_{what}_f32({:#010x}, {:#010x}) = {got}, want {want}",
+                inp[0], inp[1],
+            );
+        });
+    }
+}
+
 #[test]
 fn v_cvt_off_f32_i4_uses_the_signed_low_nibble() {
     // v_cvt_off_f32_i4 v0, v1 (VOP1 opcode 0x00e)

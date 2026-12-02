@@ -55,6 +55,40 @@ Lesson from the brake-light bug: the layer's placed buffer copies (`host/place.r
 themselves but rely on the title's next barrier after them. Anything that removes title
 barriers must count copies as writes.
 
+## 2026-12-03: ProjectLeonida/mandy's picture fixes and memory sections
+
+Read again at b41763227 (origin/main of 2026-12-03). Testers rate its picture well above
+foxhound's: the difference is not a better translator overall (the same code base) but a set
+of guards around what the translation cannot reproduce without the console's rays, its NaN
+behaviour and its HDR formats, plus the paired form for wave64 programs (below, not yet here).
+Taken from it (GPL-3.0-or-later, each credited where it is in the code):
+
+| Change | Where | Default |
+|---|---|---|
+| Float compares and the 16-bit conversions tell a NaN by its bits (`\|x\| > infinity`), not by an unordered `fcmp` the NVIDIA driver may fold away under fast math: a NaN let through spreads in the temporal filters as black blocks. `v_cmp_f32`/`v_cmp_tru` become constants. All 16 compares checked against the console's answers for four kinds of NaN on the RTX 3060 and WARP (`v_cmp_f32_answers_a_nan_as_the_console`) | `victory-shader` `lower.rs` `nan_exact` | on (`VICTORY_NAN_EXACT=0` off) |
+| Float colours a pixel program writes held to [-65024, 65024]: the title's R9G9B9E5 targets clamp at 65408 on the console, their 16-bit float stand-ins store infinity past 65504, and the tonemap makes black of an infinity (black sun, black glitter on water and bright sky) | `lower.rs` `clamp_hdr` | on (`VICTORY_HDR_CLAMP=0` off) |
+| NaN guard reworked: colours NaN -> 0, infinity -> +-65504; image stores NaN -> 0 with the infinity kept (the water's volumetrics store one toward the sun: held at 65504 it was a black disc), and for 32 bits that may be an integer's only the GPUs' own NaN patterns (0x7FFFFFFF, +-0x7FC00000; the old guard also took 0xFFFFFFFF, an integer -1) | `lower.rs` `nan_guard`, `nan_guard_stored` | on in the launcher (`VICTORY_NAN_GUARD=1`) |
+| The reflections' history (`CS_UpdateHistory`, R9G9B9E5 in R32_UINT at table (1,40)) bounded by 0.5 times the ambient light, colours far from grey pulled toward it (white eyes, oily white floors indoors), after direct and indirect dispatches (the title dispatches it indirectly) | `victory-gpu` `ambient.rs` `Role::Reflect`, `shader_sources.rs` `guard_reflect`, `draw.rs` | launcher `VICTORY_REFLECT_MOST=0.5` |
+| The light of particles, glass and a room's dust (`CS_SpatialFilterAlpha`, 3D R11G11B10 at (1,24)) bounded by 4 times the light around (white specks all over rooms) | `ambient.rs` `Role::Alpha` | launcher `VICTORY_AMBIENT_ALPHA=4` |
+| The title's own indirect light kept up to 2 times the stand-in's estimate, not 4 (rooms seen toward a window went very bright) | `ambient.rs` `most` | launcher `VICTORY_AMBIENT_MOST=2` |
+| The air's light pass makes a NaN cell 0 (one NaN cell spreads along every view ray through it) | `shader_sources.rs` `clear_air` | on with the stand-in |
+| Motion blur left out (the game's blur is made for 30 frames a second; with frame generation it smears and blocks on camera turns). Launcher row "Motion blur" | launcher, `VICTORY_LEAVE_OUT` of the four downsample variants | off |
+| The title's physical memory in sections of 16 MiB instead of one of 6 GiB with ~100,000 views that Windows walks under the section's lock at every map and unmap (mandy: mean 111.6 -> 94.4 ms a frame, the title's memory held 43.2 -> 8.9 ms a frame); placeholders that a run of pages spans are joined before mapping (MEM_COALESCE_PLACEHOLDERS), page by page as the last resort | `victory-hle` `xmem.rs`, `victory-gpu` `inplace.rs` | launcher `VICTORY_SECTION_MB=16` |
+
+Every change to the translator makes the shaders translate again on the first start.
+
+Not taken: `STATIC_SAMPLERS_LINEAR` (foxhound fixed the cause, `VICTORY_LIBRARY_STATIC_SAMPLERS`),
+its CPU-side ports (`PORT_DESCRIPTORS`, `INDEX_HEAP_SPANS`, `COPY_SCOPED`, `QUICK_FIND_WINDOWS`,
+`AHEAD_SPLIT`, `TEXTURE_HASH_BACKOFF`, `THIN_THREADS`), which belong to its own renderer.
+
+**The paired form** (mandy `paired.rs`, after TaynanGT/Vice-Tay 5e588e8): one 32-lane host
+wave runs a whole console wave of 64, each thread two console lanes, so a wave-wide value is
+the host wave's own: exact, with no group barriers. Our chain falls back for those programs
+to `local waves (APPROXIMATE)`, where each half-wave gets results of its own: the shadow
+masks (the player's cap black in sunlight), the light clustering (each half of a cell gets
+half the lights), the decal heap's defragmentation (white blotches) and particle emitters
+dropped. mandy names 44 programs for it (`LEONIDA_PAIRED_FOR`).
+
 ## 2026-12-02: pass groups measured, ProjectLeonida/mandy read, the title's settings file
 
 **Pass groups (b54acdb), A/B of 20 s on the RTX 3060** (Series S, DLSS Quality K, no frame

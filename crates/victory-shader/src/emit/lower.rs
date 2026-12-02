@@ -1653,6 +1653,63 @@ fn own_bits_on() -> bool {
     *ON.get_or_init(|| std::env::var_os("VICTORY_WAVE_OWN_BITS").is_none_or(|v| v != "0"))
 }
 
+/// Whether a float compare and the program's other NaN tests tell a NaN by its bits (`|x| > the
+/// bits of infinity`, [`Lower::is_nan_f32`]) instead of an unordered `fcmp` (on;
+/// `VICTORY_NAN_EXACT=0`: as before). The NVIDIA driver compiles DXIL under fast math and may
+/// fold a compare's NaN case away; the title's NaN guards are such compares (`v_cmp_u_f32 x, x`,
+/// `v_cmp_neq_f32 x, x`), and a NaN that passes one reaches the temporal filters, where it
+/// spreads as black blocks that grow frame by frame. From ProjectLeonida/mandy (after
+/// voidopcode/vilocity 598050b, INFIERNOXIII; GPL-3.0-or-later). Part of the translation: the
+/// shader cache keys on it.
+fn nan_exact() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_NAN_EXACT.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_EXACT").is_none_or(|v| v != "0"))
+}
+
+/// Whether the float colours a pixel program writes are held to what every HDR format of the
+/// console can hold, [-65024, 65024] (on; `VICTORY_HDR_CLAMP=0`: written as they are, as
+/// before). See [`Lower::clamp_hdr`]. Part of the translation: the shader cache keys on it.
+fn hdr_clamp() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_HDR_CLAMP.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_HDR_CLAMP").is_none_or(|v| v != "0"))
+}
+
+/// Whether NaN is taken out of colour exports and image stores (`VICTORY_NAN_GUARD=1`; off
+/// unless asked for: not what the console does). See [`Lower::nan_guard`].
+fn nan_guard_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = TEST_NAN_GUARD.get() {
+        return on;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD").is_some_and(|v| v == "1"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// A test's choice for [`nan_exact`], for its thread only.
+    pub(super) static TEST_NAN_EXACT: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// A test's choice for [`hdr_clamp`], for its thread only.
+    pub(super) static TEST_HDR_CLAMP: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// A test's choice for [`nan_guard_on`], for its thread only.
+    pub(super) static TEST_NAN_GUARD: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The largest value [`hdr_clamp`] lets a colour be: R11G11B10_FLOAT's largest, the smallest
+/// maximum of the console's HDR formats (R9G9B9E5 ends at 65408, a 16-bit float at 65504).
+pub(super) const HDR_MAX: f32 = 65024.0;
+
+/// The bits of 65504.0, the largest finite 16-bit float.
+const HALF_MAX: u32 = 0x477F_E000;
+
 /// What the translator was told of the host, for a cache's key: the widest
 /// wave, the view heap's limit, where the raw twins of its views start, what
 /// it writes for the console's own hardware, and whether atomic subtractions
@@ -4734,18 +4791,17 @@ impl<'a> Lower<'a> {
         }
     }
 
-    /// A float a pixel program exports to a colour target, or a store writes to a typed
-    /// image, with NaN made 0 and an infinity made +-65504, so that one bad pixel does not
-    /// stay in a history the title blends into every frame (`VICTORY_NAN_GUARD=1`; off until
-    /// an A/B on one view shows it helps; part of the translation). `strict` (float targets):
-    /// every NaN, so a title that packs an integer into such a target (a -1 sentinel) has it
-    /// changed: one reason it is off. Otherwise only the NaNs GPUs make (0x7FC00000 and
-    /// 0x7FFFFFFF, either sign) and the infinities: a typed store may
-    /// carry an integer's bits, and other NaN patterns are common integers. After
-    /// VIctory-xmem 109cdb56 (lobomfz).
-    fn nan_guard(&mut self, f: V, strict: bool) -> V {
-        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if !*ON.get_or_init(|| std::env::var_os("VICTORY_NAN_GUARD").is_some_and(|v| v == "1")) {
+    /// A float a pixel program exports to a colour target, with NaN made 0 and an infinity
+    /// held at the largest finite half-float of its sign, so that one bad pixel does not stay
+    /// in a history the title blends into every frame (`VICTORY_NAN_GUARD=1`; part of the
+    /// translation). An infinity made 0 was the darkest thing in the picture where it is the
+    /// brightest (the sun's disc came out black: felicienradio/cold-project-vi ec62312); held
+    /// at 65504 it is still the brightest, and nothing infinite reaches the bloom or the
+    /// exposure. Every NaN, told by its bits: a title that packs an integer into such a target
+    /// (a -1 sentinel) has it changed. After VIctory-xmem 109cdb56 (lobomfz) and
+    /// ProjectLeonida/mandy's scrub, GPL-3.0-or-later.
+    fn nan_guard(&mut self, f: V) -> V {
+        if !nan_guard_on() {
             return f;
         }
         let c = self.cur;
@@ -4753,26 +4809,69 @@ impl<'a> Lower<'a> {
         let mag = self.s.m.i32(0x7FFF_FFFF);
         let abs = self.s.m.bin(c, Bin::And, bits, mag);
         let inf_bits = self.s.m.i32(0x7F80_0000);
-        let nan = if strict {
-            self.s.m.cmp(c, pred::IUGT, abs, inf_bits)
-        } else {
-            // (0x7FC00000 is the NaN of AMD's hardware and of the standard; NVIDIA's makes
-            // 0x7FFFFFFF.)
-            let quiet = self.s.m.i32(0x7FC0_0000);
-            let all = self.s.m.i32(0x7FFF_FFFF);
-            let a = self.s.m.cmp(c, pred::EQ, abs, quiet);
-            let b = self.s.m.cmp(c, pred::EQ, abs, all);
-            self.s.m.bin(c, Bin::Or, a, b)
-        };
+        let nan = self.s.m.cmp(c, pred::IUGT, abs, inf_bits);
         let inf = self.s.m.cmp(c, pred::EQ, abs, inf_bits);
         let sign_bit = self.s.m.i32(0x8000_0000);
         let sign = self.s.m.bin(c, Bin::And, bits, sign_bit);
-        let big = self.s.m.i32(65504f32.to_bits());
+        let big = self.s.m.i32(HALF_MAX);
         let big = self.s.m.bin(c, Bin::Or, sign, big);
         let zero = self.s.m.i32(0);
         let r = self.s.m.select(c, inf, big, bits);
         let r = self.s.m.select(c, nan, zero, r);
         self.as_float(r)
+    }
+
+    /// [`Self::nan_guard`] of a float an image store writes: NaN is 0, and an infinity stays
+    /// one, as on the console. The water's transmission volumetrics (6871d6e4b3ac9a10,
+    /// a10179ab7eda0dc3) store an infinity for "nothing there" along a ray toward the sun: held
+    /// at 65504 it was a surface 65 km off, the light went through that much volume and none
+    /// was left, a black disc where the sun is (voidopcode/vilocity 767369a, as
+    /// ProjectLeonida/mandy has it). `known`: a float a float instruction of the program made,
+    /// or a 16-bit half, where every NaN is one. Otherwise the 32 bits may be an integer's (the
+    /// console converts by the view's format, which the translation does not know): only the
+    /// bits a GPU's arithmetic gives for "no number" are taken, 0x7FFFFFFF (NVIDIA) and
+    /// 0x7FC00000 of either sign (AMD, x86). All-ones and the other patterns with the exponent
+    /// bits set are common integers (a mask with every bit set, small negative numbers).
+    fn nan_guard_stored(&mut self, f: V, known: bool) -> V {
+        if !nan_guard_on() {
+            return f;
+        }
+        let c = self.cur;
+        let nan = if known {
+            self.is_nan_f32(f)
+        } else {
+            let bits = self.as_int(f);
+            let mag = self.s.m.i32(0x7FFF_FFFF);
+            let abs = self.s.m.bin(c, Bin::And, bits, mag);
+            let quiet = self.s.m.i32(0x7FC0_0000);
+            let is_quiet = self.s.m.cmp(c, pred::EQ, abs, quiet);
+            let is_ones = self.s.m.cmp(c, pred::EQ, bits, mag);
+            self.s.m.bin(c, Bin::Or, is_quiet, is_ones)
+        };
+        let zero = self.s.m.f32(0);
+        self.s.m.select(c, nan, zero, f)
+    }
+
+    /// A colour a pixel program writes, held to [-65024, 65024] ([`hdr_clamp`]). The title
+    /// renders light into R9G9B9E5 targets, which clamp at 65408 on the console; the host has
+    /// no such target and gives it a 16-bit float one (`victory-gpu` `resource.rs`), where a
+    /// value past 65504 is stored as infinity, and the title's tonemap makes black of an
+    /// infinity: the black sun, and black glitter on water and bright sky. A NaN becomes the
+    /// maximum here (an HDR value that overflowed is the brightest thing, not the darkest);
+    /// with `VICTORY_NAN_GUARD=1` it is 0 before it gets here. The view's format is not known
+    /// to the translation, so every float colour output is held, a 32-bit float target's too.
+    /// From aki-gta6/aki-runtime 01f6f31 (Aki-Developer, GPL-3.0) as ProjectLeonida/mandy has it.
+    fn clamp_hdr(&mut self, f: V) -> V {
+        if !hdr_clamp() {
+            return f;
+        }
+        let c = self.cur;
+        let min = self.s.m.f32((-HDR_MAX).to_bits());
+        let max = self.s.m.f32(HDR_MAX.to_bits());
+        let lo = self.binary(35, f, min); // FMax
+        let hi = self.binary(36, lo, max); // FMin
+        let nan = self.is_nan_f32(f);
+        self.s.m.select(c, nan, max, hi)
     }
 
     /// A bit reversal (`code` 30) or a bit count (31) of the 32-bit `a`. On an AMD host one of a
@@ -11347,7 +11446,8 @@ impl<'a> Lower<'a> {
             let t = self.binary(35, a, lo);
             let t = self.binary(36, t, hi);
             let r = self.s.m.cast(c, Cast::FpToSi, t, i32t);
-            let nan = self.s.m.cmp(c, pred::UNO, a, a);
+            // (By its bits with [`nan_exact`]: an unordered fcmp may be folded away.)
+            let nan = if nan_exact() { self.is_nan_f32(a) } else { self.s.m.cmp(c, pred::UNO, a, a) };
             let z = self.s.m.i32(0);
             let r = self.s.m.select(c, nan, z, r);
             return self.write_half(inst, r, guard);
@@ -12170,7 +12270,57 @@ impl<'a> Lower<'a> {
                 } else {
                     (self.fsrc(inst, 0)?, self.fsrc(inst, 1)?)
                 };
-                if op == "lg" {
+                if nan_exact() && matches!(op, "f" | "tru") {
+                    // Never and always, whatever the operands: constants, not `fcmp false` and
+                    // `fcmp true` (WARP's compiler takes the device down on `fcmp false`).
+                    self.s.m.bool(op == "tru")
+                } else if nan_exact() {
+                    // A NaN told by its bits ([`nan_exact`]): ordered compares are the ordered
+                    // compare and no NaN, unordered ones the ordered compare of their sense or a
+                    // NaN, so that no fcmp is left whose NaN case fast math may fold away. The
+                    // halves came in as f32 (`legacyF16ToF32` keeps a NaN one). As
+                    // ProjectLeonida/mandy has it (after voidopcode/vilocity 598050b).
+                    let nan_a = self.is_nan_f32(a);
+                    let nan_b = self.is_nan_f32(b);
+                    let nan = self.s.m.bin(c, Bin::Or, nan_a, nan_b);
+                    let ordered = |l: &mut Self, p| l.s.m.cmp(c, p, a, b);
+                    let lg = |l: &mut Self| {
+                        // `olt | ogt`, as below for `lg` (`fcmp one` is unordered on AMD).
+                        let lt = l.s.m.cmp(c, pred::OLT, a, b);
+                        let gt = l.s.m.cmp(c, pred::OGT, a, b);
+                        l.s.m.bin(c, Bin::Or, lt, gt)
+                    };
+                    let yes = self.s.m.bool(true);
+                    let no_nan = self.s.m.bin(c, Bin::Xor, nan, yes);
+                    match op {
+                        "o" => no_nan,
+                        "u" => nan,
+                        "lt" | "eq" | "le" | "gt" | "ge" | "lg" => {
+                            let r = match op {
+                                "lt" => ordered(self, pred::OLT),
+                                "eq" => ordered(self, pred::OEQ),
+                                "le" => ordered(self, pred::OLE),
+                                "gt" => ordered(self, pred::OGT),
+                                "ge" => ordered(self, pred::OGE),
+                                _ => lg(self),
+                            };
+                            self.s.m.bin(c, Bin::And, r, no_nan)
+                        }
+                        "nge" | "nlg" | "ngt" | "nle" | "neq" | "nlt" => {
+                            // Not >= is < or unordered, not <> is == or unordered, and so on.
+                            let r = match op {
+                                "nge" => ordered(self, pred::OLT),
+                                "nlg" => ordered(self, pred::OEQ),
+                                "ngt" => ordered(self, pred::OLE),
+                                "nle" => ordered(self, pred::OGT),
+                                "neq" => lg(self),
+                                _ => ordered(self, pred::OGE),
+                            };
+                            self.s.m.bin(c, Bin::Or, r, nan)
+                        }
+                        _ => return Err(inst.name()),
+                    }
+                } else if op == "lg" {
                     // Ordered and not equal, false for a NaN, as `olt | ogt`.
                     // `fcmp one` means the same, but the AMD D3D12 driver
                     // runs it as unordered (true for a NaN) where NVIDIA
@@ -12860,13 +13010,17 @@ impl<'a> Lower<'a> {
                         x = self.s.m.bin(self.cur, Bin::LShr, x, k16);
                     }
                     let f32t = self.s.t.f32;
-                    self.s
-                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x])
+                    let f = self
+                        .s
+                        .op(self.cur, "legacyF16ToF32", Attr::ReadNone, f32t, 131, &[x]);
+                    self.nan_guard_stored(f, true)
                 } else {
-                    self.float_of(v)?
+                    // A float the program computed, or 32 bits that may be an integer's.
+                    let known = self.floats.contains_key(&v);
+                    let f = self.float_of(v)?;
+                    self.nan_guard_stored(f, known)
                 });
             }
-            let vals: Vec<V> = vals.into_iter().map(|v| self.nan_guard(v, false)).collect();
             let h = self.handle(site, src, false, props)?;
             let at = self.begin_guarded(guard);
             let mut args = vec![h];
@@ -14310,7 +14464,14 @@ impl<'a> Lower<'a> {
                 }
                 _ => (".i32", x),
             };
-            let x = if target { self.nan_guard(x, true) } else { x };
+            // NaN out first (`VICTORY_NAN_GUARD`), then held to the console's HDR range
+            // (`VICTORY_HDR_CLAMP`).
+            let x = if target {
+                let x = self.nan_guard(x);
+                self.clamp_hdr(x)
+            } else {
+                x
+            };
             let mut args = vec![
                 self.s.m.i32(id as u32),
                 self.s.m.i32(0),

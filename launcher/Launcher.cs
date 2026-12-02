@@ -794,6 +794,10 @@ namespace Onyx
                     new string[] { "light", "nopatches" },
                     new string[] { "With its light (dark patches can show)", "No dark patches (darker water, faster)" },
                     "The water's see-through light is made tile by tile by two of the game's programs whose translation for NVIDIA cards leaves some tiles black: dark patches around people and floating objects. Leaving them out removes every patch and about 15 ms of the card's work a frame in water scenes, and the water looks darker and bluer (no teal glow). A real fix of the translation would bring the light back without the patches."),
+                new Opt("motion_blur", "Motion blur", false, "off",
+                    new string[] { "off", "on" },
+                    new string[] { "Off (no smears or blocks on camera turns)", "On (the game's own)" },
+                    "The game blurs by one frame's movement, made for 30 frames a second: at the 12 to 20 a PC makes, its smears are twice as long or more and break into blocks of an older picture on camera turns (ghosting). Off: its first pass (the downsample, four variants) is left out, so the later passes find no movement and blur nothing (as ProjectLeonida/mandy and voidopcode/vilocity do it; clean in their recorded camera turns). Also a little less work for the card."),
                 new Opt("ambient", "Dark areas", false, "0.8",
                     new string[] { "0.6", "0.8", "1.0", "1.3", "1.6" },
                     new string[] { "Darker (0.6)", "As tested (0.8)", "Brighter (1.0)", "Bright (1.3)", "Brightest (1.6)" },
@@ -869,7 +873,36 @@ namespace Onyx
             // with all four. Each is turned back in "Further switches" (KEEP_SHOWN=1, QUEUE_SNAPSHOT=0,
             // TEXTURE_STAGE_MS=16, PRESSURE_RELATIVE=0).
             "VICTORY_KEEP_SHOWN=2", "VICTORY_QUEUE_SNAPSHOT=1",
+            // Onyx, from ProjectLeonida/mandy: the title's physical pages in sections of 16 MiB, not one section of
+            // 6 GiB with a hundred thousand views, whose list Windows walks under the section's lock at every map
+            // and unmap (mandy, RTX 4060 Ti walking and turning: mean 111.6 -> 94.4 ms a frame, title memory held
+            // for mapping changes 43.2 -> 8.9 ms a frame).
+            "VICTORY_SECTION_MB=16",
+            // Onyx, from ProjectLeonida/mandy: the reflections' history bounded by half the ambient's light (wet
+            // roads, glass and paint that flashed white or kept a lit sky inside), and the light of particles and
+            // glass by four times the air's (smoke, steam and windows that went white). Both act with "Dark
+            // areas" on; 0 turns either back to the title's own.
+            "VICTORY_REFLECT_MOST=0.5", "VICTORY_AMBIENT_ALPHA=4",
+            // Onyx, from ProjectLeonida/mandy: the title's own indirect light kept up to 2 times the stand-in's
+            // estimate, not 4 (a room looked at towards a window or the sky went very bright). And a NaN a shader
+            // writes made 0 before the blur and the upscaler spread it as black blocks (an infinity in an image
+            // kept as on the console: the water's volumetrics store one toward the sun).
+            "VICTORY_AMBIENT_MOST=2", "VICTORY_NAN_GUARD=1",
         };
+
+        // The game's motion blur downsample, its four variants (the hashes the frame listings print).
+        static readonly string[] MotionBlurPasses = { "51e19585b4753814", "aaabcd7a8ec90db8", "9f3ecb8d133084bf", "2a00e6082220d9a5" };
+
+        // Adds shaders to VICTORY_LEAVE_OUT (16 hex digits each, comma separated), keeping what is there.
+        static void AddLeaveOut(Dictionary<string, string> env, string[] hashes)
+        {
+            string was;
+            List<string> all = new List<string>();
+            if (env.TryGetValue("VICTORY_LEAVE_OUT", out was))
+                foreach (string h in was.Split(',')) if (h.Trim().Length > 0) all.Add(h.Trim());
+            foreach (string h in hashes) if (!all.Contains(h)) all.Add(h);
+            env["VICTORY_LEAVE_OUT"] = string.Join(",", all.ToArray());
+        }
 
         // Switches that do not change a shader's translation: left out of the stamp that decides
         // whether the shaders are gone through again. (VICTORY_BVH_BUILDER is not among them: the
@@ -887,7 +920,7 @@ namespace Onyx
             // (Onyx: what the title draws and keeps, not a shader.)
             "VICTORY_LOD_SCALE", "VICTORY_SMALL_CULL", "VICTORY_VEHICLE_LOD_BIAS", "VICTORY_SHADOW_RES", "VICTORY_LOW_VOLUMETRIC",
             "VICTORY_CUT_EXTRAS", "VICTORY_CUT_SHADOWS", "VICTORY_CUT_REFLECTIONS", "VICTORY_CUT_VOLUMETRICS", "VICTORY_CUT_POST", "VICTORY_CUT_DETAIL",
-            "VICTORY_ALIAS_DIRECT", "VICTORY_MEMSTAT_S",
+            "VICTORY_ALIAS_DIRECT", "VICTORY_MEMSTAT_S", "VICTORY_SECTION_MB", "VICTORY_REFLECT_MOST", "VICTORY_AMBIENT_ALPHA", "VICTORY_AMBIENT_MOST",
             "VICTORY_AMBIENT", "VICTORY_AMBIENT_AIR", "VICTORY_AMBIENT_SPECULAR", "VICTORY_AMBIENT_FLOOR", "VICTORY_AMBIENT_SPECULAR_LAYERS", "VICTORY_DISPLAY", "VICTORY_LAUNCHER_KEYS", "VICTORY_CONTROLS_FILE",
             "VICTORY_PLACED_ORDER", "VICTORY_FRAMEGEN_FRAMES", "VICTORY_DATA_DIR", "VICTORY_GAMERTAG", "VICTORY_TEARING", "VICTORY_FSR_FRAMEGEN", "VICTORY_LEAVE_OUT", "VICTORY_LEAVE_OUT_PROFILE", "VICTORY_MAP_ONCE", "VICTORY_HELPER_PRIORITY", "VICTORY_FG_RECT", "VICTORY_FG_BARS_CLEAR", "VICTORY_BCPACK_SAMPLES", "VICTORY_WATER_LEAVE_OUT", "VICTORY_TITLE_EXE", "VICTORY_BCPACK_TABLES",
             "VICTORY_COMMIT_GROWTH",
@@ -1192,6 +1225,10 @@ namespace Onyx
             if (ramGb > 16.5) env["VICTORY_PRESSURE_RELATIVE"] = "1";
             // Water without its tiled light (the two programs that leave black tiles on NVIDIA).
             if (s.Get("water", "light") == "nopatches") env["VICTORY_WATER_LEAVE_OUT"] = "1";
+            // Motion blur off: the game's downsample (CS_MotionBlurDownSample*, four variants) left out, so the later
+            // passes find no movement and blur nothing (ProjectLeonida/mandy play-nvidia.ps1, after voidopcode/vilocity
+            // a0aa988). Leaving out a later pass instead pastes stale tiles or keeps old movement.
+            if (s.Get("motion_blur", "off") != "on") AddLeaveOut(env, MotionBlurPasses);
             // Lossless Scaling (an app the player starts): DLSS Frame Generation off (the DLSS block above sets it only
             // for 1, 3 and 4), borderless full screen, and frames shown at the next refresh, so its capture of the
             // window gets whole frames.
