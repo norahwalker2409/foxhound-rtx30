@@ -1,6 +1,6 @@
 # Onyx
 
-**Onyx is a build of the [foxhound](https://github.com/readmet3xt-lab/foxhound) compatibility layer (v0.8.2,
+**Onyx is a build of the [foxhound](https://github.com/readmet3xt-lab/foxhound) compatibility layer (v0.8.3,
 GPL-3.0-or-later) with a launcher of its own, tuned for PCs where the graphics card itself is the limit (GeForce
 RTX 30 class).** It is developed from foxhound: `victory.exe` is foxhound's layer with the changes listed below, and
 `Onyx.exe` is foxhound's launcher, renamed and reworked. It is not made or endorsed by foxhound's authors; report
@@ -12,14 +12,17 @@ laptop card and 16 GB of RAM are the next to try).
 ## What Onyx changes
 
 - **Presets in the launcher: Auto, Low, Medium, High** (or Custom). Each sets only settings that ran in play on the
-  test PC. **Auto** (where a new install starts) looks at the graphics card at every start and takes the preset
-  that suits it, so a copy moved to another PC follows that PC; settings taken over from foxhound stay Custom.
+  test PC. **Auto** (where a new install starts) looks at the graphics card **and the processor** at every start and
+  takes the preset that suits them, so a copy moved to another PC follows that PC; settings taken over from foxhound
+  stay Custom. What used to go in *Further switches* is set by the processor too: on one with fast and slow cores
+  (Intel 12th generation and later with E-cores) the title's thread placement is left to Windows; on every one the
+  system's priority boosts stay on; on six cores or fewer with a strong card the texture pass keeps to 16 ms.
 
   | Preset | For | Settings |
   |---|---|---|
   | Low | 6-8 GB cards, laptops, 16 GB of RAM | Series S profile, DLSS Performance with model E, smaller textures on cards under 8.5 GB, the title's 30 fps |
   | Medium | 8-12 GB cards (RTX 3060 class) | Series S profile, DLSS Quality with model K, the title's 30 fps |
-  | High | 12 GB and more (RTX 4070 class and up) | Series X profile at 1440p, DLSS Balanced, up to 60 fps |
+  | High | 16 GB and more, with 8 cores or more | Series X profile at 1440p, DLSS Balanced, up to 60 fps |
 
 - **DLSS frame generation on RTX 20/30, 3x by default:** the release zip carries MFG Unlocker (third party,
   below) as `winmm.dll`, so a new install on these cards starts with **DLSS 3x**. Presets do not change frame
@@ -31,8 +34,9 @@ laptop card and 16 GB of RAM are the next to try).
 - **Smaller textures for small cards** ("Texture size", Auto: up to 1024 pixels under 6.5 GB of card memory, 2048
   under 8.5 GB).
 - **Its own settings folder,** `%LOCALAPPDATA%\onyx`; a foxhound launcher's settings on the same PC are taken
-  over at the first start. Shader and pipeline caches and the game's saves stay shared with foxhound
-  (`%LOCALAPPDATA%\victory`, the same translator), so there is no new 40-minute warm-up.
+  over at the first start. Shader and pipeline caches, title profiles and the game's saves stay shared with foxhound
+  (`%LOCALAPPDATA%\victory`, `%LOCALAPPDATA%\foxhound\profiles`); a new translator translates the shaders once.
+- **foxhound v0.8.3 inside:** its shader fixes, picture fixes, crash fixes and texture defaults (see its notes below).
 - Experimental, off unless set in *Further switches*: `CUT_SHADOWS=1` (no shadows, 5-7 % shorter frames),
   `SHADOW_RES=1024|1280|1536|2048` and `LOW_VOLUMETRIC=1` (the title's shadow map and volumetric sizes; not tested
   in play), `SKIP_NAMES=<names>`.
@@ -56,7 +60,10 @@ Performance against Quality), and the title's own settings file does not change 
 1. Download the release zip and unpack it, for example to `D:\Onyx`.
 2. Start `Onyx.exe` and choose the folder of your own copy of the title (version 1.0.2.1).
 3. NVIDIA cards: set the folder of NVIDIA's Streamline SDK (`bin\x64`) for DLSS.
-4. Leave the preset on Auto (or pick one) and press Play. The first start translates the title's shaders
+4. **Title profile** row: **Load...** and choose your `profile.toml` (foxhound v0.8.3 keeps what it knows of the
+   game in a profile outside this repository; without one, DLSS, 1440p and the console's packed textures are off).
+   Neither foxhound nor Onyx ships one.
+5. Leave the preset on Auto (or pick one) and press Play. The first start translates the title's shaders
    (minutes; much longer if no earlier foxhound build has filled the cache on this PC).
 
 Everything else (requirements, keys, switches) is as in foxhound's README below.

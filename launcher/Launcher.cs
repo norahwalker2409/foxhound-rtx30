@@ -636,6 +636,73 @@ namespace Onyx
         }
     }
 
+    // The processor: its name, its cores and of them the fast ones, and its threads. A processor with two kinds of
+    // cores (Intel's 12th generation and later with E-cores) is told apart by the efficiency class Windows gives
+    // each core (the fast cores have the higher one).
+    class Cpu
+    {
+        public string Name = "";
+        public int Cores, FastCores, Threads;
+
+        public bool Hybrid { get { return FastCores > 0 && FastCores < Cores; } }
+
+        public string Text
+        {
+            get
+            {
+                if (Cores <= 0) return Name.Length > 0 ? Name : "processor not found";
+                string kinds = Hybrid ? string.Format("{0}P + {1}E cores", FastCores, Cores - FastCores) : Cores + " cores";
+                return string.Format("{0}  ·  {1}, {2} threads", Name, kinds, Threads);
+            }
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetLogicalProcessorInformationEx(int relationship, IntPtr buffer, ref uint length);
+
+        static Cpu current;
+
+        // Looked at once a run.
+        public static Cpu Current { get { if (current == null) current = Detect(); return current; } }
+
+        static Cpu Detect()
+        {
+            Cpu c = new Cpu();
+            c.Threads = Environment.ProcessorCount;
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
+                    if (k != null) c.Name = Regex.Replace(Convert.ToString(k.GetValue("ProcessorNameString", "")).Trim(), @"\s+", " ");
+            }
+            catch (Exception) { }
+            // RelationProcessorCore (0): one entry a core; its PROCESSOR_RELATIONSHIP starts 8 bytes in with the
+            // flags (SMT) and the efficiency class.
+            uint length = 0;
+            GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref length);
+            if (length == 0) return c;
+            IntPtr buffer = Marshal.AllocHGlobal((int)length);
+            try
+            {
+                if (!GetLogicalProcessorInformationEx(0, buffer, ref length)) return c;
+                List<int> classes = new List<int>();
+                int at = 0;
+                while (at + 10 <= (int)length)
+                {
+                    int size = Marshal.ReadInt32(buffer, at + 4);
+                    if (size <= 0) break;
+                    classes.Add(Marshal.ReadByte(buffer, at + 9));
+                    at += size;
+                }
+                c.Cores = classes.Count;
+                int top = 0;
+                foreach (int k in classes) top = Math.Max(top, k);
+                foreach (int k in classes) if (k == top) c.FastCores++;
+            }
+            catch (Exception) { }
+            finally { Marshal.FreeHGlobal(buffer); }
+            return c;
+        }
+    }
+
     class Opt
     {
         public string Key, Label, Otherwise, Hint;
@@ -659,12 +726,12 @@ namespace Onyx
             return new Opt[] {
                 new Opt("preset", "Preset", false, "custom",
                     new string[] { "auto", "custom", "low", "medium", "high" },
-                    new string[] { "Auto: by this PC (" + Settings.PresetName(Settings.PresetFor(card)) + " here)", "Custom (the settings below as you set them)", "Low: 6-8 GB cards and laptops, 16 GB of RAM", "Medium: 8-12 GB cards (RTX 3060 class)", "High: 12 GB and more (RTX 4070 class and up)" },
+                    new string[] { "Auto: by this PC (" + Settings.PresetName(Settings.PresetFor(card)) + " here)", "Custom (the settings below as you set them)", "Low: 6-8 GB cards and laptops, 16 GB of RAM", "Medium: 8-12 GB cards (RTX 3060 class)", "High: 16 GB and more with 8 cores or more" },
                     "Sets the lists below at once; change any of them afterwards and the preset becomes Custom. Auto picks Low, Medium or High by the graphics card found, at every start (so a copy moved to another PC follows it); a new install starts on Auto. " +
                     "No preset changes Frame Generation: it stays as you set it (on RTX 20 and 30 with MFG Unlocker beside victory.exe a new install starts with DLSS 3x). " +
                     "Low: the Series S profile, DLSS Performance with its lightest network (E), smaller textures on cards under 8.5 GB, the title's own 30 fps. " +
                     "Medium: the Series S profile, DLSS Quality with the sharp network (K), the title's own 30 fps (an RTX 3060 12 GB renders 13-16 frames a second in the busiest streets and 26-28 in quiet places with it, measured 2026-12-02). " +
-                    "High: the Series X profile at 1440p, DLSS Balanced, frame rate up to 60. " +
+                    "High: the Series X profile at 1440p, DLSS Balanced, frame rate up to 60 (Auto picks it only with 16 GB of card memory and a processor of 8 cores or more). Auto also sets what the processor asks: on one with fast and slow cores the title's thread placement is left to Windows, and on one of six cores or fewer with a strong card the texture pass keeps to 16 ms. " +
                     "No preset changes how many objects the game draws, which is what limits these cards most: Low saves the card's memory more than it adds frames. " +
                     "For this card (" + cardText + "): " + Settings.PresetName(Settings.PresetFor(card)) + "."),
                 new Opt("resolution", "Resolution", false, "1440",
@@ -912,11 +979,17 @@ namespace Onyx
 
         // The preset that suits `card`: Low under 8.5 GB of card memory, Medium on a card that is the limit itself
         // (Card.Light) or under 12 GB, High above.
+        // The preset that suits this PC: Low under 8.5 GB of card memory; High only with 16 GB of it, a card that is
+        // not the limit itself and a processor of 8 cores or more (the Series X profile at 1440p asks more of the card's
+        // memory, the PC's memory and the processor: an RTX 5070 12 GB with a six-core i5 stopped before its first
+        // cut-scene on it, 2026-12-02, report); Medium otherwise.
         public static string PresetFor(Card card)
         {
             if (card.Gb <= 0) return "medium";
             if (card.Gb < 8.5) return "low";
-            if (card.Light || card.Gb < 11.5) return "medium";
+            if (card.Light || card.Gb < 15.5) return "medium";
+            Cpu cpu = Cpu.Current;
+            if (cpu.Cores > 0 && cpu.Cores < 8) return "medium";
             return "high";
         }
 
@@ -1028,6 +1101,18 @@ namespace Onyx
             // longer with it once the scene had settled (medians 61.2 -> 64.3 and 62.3 -> 64.2 ms); after
             // ProjectLeonida/mandy, which measured 2.1 ms (+-0.3) on an RTX 4060 Ti busy 86-99 % of the time.
             if (card.Light) env.Remove("VICTORY_CARD_AWAKE");
+            // The processor, so that no player has to write these in Further switches (which still override them).
+            // A processor with two kinds of cores: the title's own placement of its threads is not applied, and
+            // Windows puts its busy threads on the fast cores (an i5-13500 with an RTX 3060, 2026-12-01: the layer's
+            // processor time down; the setting the test PC played with since).
+            Cpu cpu = Cpu.Current;
+            if (cpu.Hybrid) env["VICTORY_TITLE_AFFINITY"] = "none";
+            // Every processor: the system's short priority boosts stay on (the title asks to turn them off process-wide,
+            // our threads too, which a frame waits for once woken).
+            env["VICTORY_PRIORITY_BOOST"] = "1";
+            // Six cores or fewer with a card that is not the limit: the processor is, and the texture pass keeps to
+            // 16 ms a frame (v0.8.3 gives it 24; upstream's advice for such PCs).
+            if (cpu.Cores > 0 && cpu.Cores <= 6 && !card.Light) env["VICTORY_TEXTURE_STAGE_MS"] = "16";
             string res = s.Get("resolution", "1440");
             if (res == "3440" && ProfileLoaded) env["VICTORY_NATIVE_ULTRAWIDE"] = "1";
             else if (res == "1200" && ProfileLoaded) env["VICTORY_NATIVE_OUTPUT"] = "1920x1200";
@@ -2550,7 +2635,7 @@ namespace Onyx
             side.Controls.Add(presetCap);
             string[] presetKeys = { "auto", "low", "medium", "high" };
             string[] presetTitles = { "Auto", "Low", "Medium", "High" };
-            string[] presetNotes = { "by this PC: " + Settings.PresetName(Settings.PresetFor(card)), "6-8 GB, laptops", "8-12 GB, RTX 3060", "12 GB and up" };
+            string[] presetNotes = { "by this PC: " + Settings.PresetName(Settings.PresetFor(card)), "6-8 GB, laptops", "8-12 GB, RTX 3060", "16 GB, 8+ cores" };
             int cardW = (sideW - 2 * ip - 10) / 2;
             BounceButton[] cards = new BounceButton[4];
             for (int i = 0; i < 4; i++)
@@ -2568,10 +2653,12 @@ namespace Onyx
             Label pcCap = Theme.Caption("This PC");
             pcCap.Location = new Point(ip, 186);
             Label pcText = Theme.Label(card.Gb > 0 ? string.Format("{0}  ·  {1:0.#} GB", card.Name, card.Gb) : "No graphics card found", Theme.Body, Theme.Text);
-            pcText.Location = new Point(ip, 204);
+            pcText.Location = new Point(ip, 202);
+            Label cpuText = Theme.Label(Cpu.Current.Text, Theme.Small, Theme.Dim);
+            cpuText.Location = new Point(ip, 221);
             Label folderCap = Theme.Caption("Folders");
             folderCap.Location = new Point(ip, 240);
-            side.Controls.AddRange(new Control[] { pcCap, pcText, folderCap });
+            side.Controls.AddRange(new Control[] { pcCap, pcText, cpuText, folderCap });
             // (Compact rows: a small name over the path, the button beside it.)
             gameBox = PathRow("Game", side, ip, 258, sideW - 2 * ip, PickGame);
             streamlineBox = PathRow("Streamline (DLSS)", side, ip, 300, sideW - 2 * ip, PickStreamline);
