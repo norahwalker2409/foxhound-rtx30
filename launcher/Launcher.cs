@@ -1286,6 +1286,12 @@ namespace Onyx
                 env["VICTORY_DATA_DIR"] = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "victory", "data-profile" + profile);
                 env["VICTORY_GAMERTAG"] = "Player " + profile;
             }
+            // With frame generation the console's sample mask is not followed: the fade between levels of detail draws
+            // alternate pixels of each quad, in a pattern that changes every few frames, and the frames made between
+            // rendered ones blend them into flicker on distant trees and fine detail (RTX 3060 with MFG Unlocker 3x,
+            // 2026-12-03: flicker with it, steady with VICTORY_SAMPLE_MASK=0). Without frame generation it stays on.
+            if (env.ContainsKey("VICTORY_FRAMEGEN") || env.ContainsKey("VICTORY_FSR_FRAMEGEN") || s.Get("framegen", "0") == "lossless")
+                env["VICTORY_SAMPLE_MASK"] = "0";
             env["VICTORY_LOG"] = s.Get("log", "full") == "warn" ? "warn" : "info";
             if (Diag(s)) env["VICTORY_RECORD"] = CaptureDir;
             if (!withExtra) return env;
