@@ -1,4 +1,4 @@
-# Onyx
+# Onyx 1.2
 
 **Onyx is a build of the [foxhound](https://github.com/readmet3xt-lab/foxhound) compatibility layer (v0.8.3,
 GPL-3.0-or-later) with a launcher of its own, tuned for PCs where the graphics card itself is the limit (GeForce
@@ -59,11 +59,14 @@ laptop card and 16 GB of RAM are the next to try).
 
 ## How fast it is
 
-| RTX 3060 12 GB, preset Medium | Rendered frames a second |
+| RTX 3060 12 GB, preset Medium, Onyx 1.2 | Frames a second |
 |---|---|
-| Busy streets | 13-16 |
-| Quiet places | 26-28 |
-| With DLSS 3x through MFG Unlocker | 10-14 rendered, 33-42 shown |
+| Rendered, busy streets | 13-16 (median frame about 70 ms in the city) |
+| Rendered, quiet places | 26-28 |
+| Shown with DLSS 3x frame generation (MFG Unlocker, the default here) | about 60 |
+
+Against 1.0 the rendered frame rate is about the same; 1.2 is a picture and stability update (frames over 100 ms:
+about 0.6 a second against 0.4 to 1.4 in 1.0 sessions, not played in the same places).
 
 30 rendered frames a second in the busy city is not reached on these cards, by this build or by the other ports
 of the game (ProjectLeonida/mandy reports 16-18 on an RTX 4060 Ti). The card's time goes to the translated shaders
@@ -76,11 +79,15 @@ Performance against Quality), and the title's own settings file does not change 
 1. Download the release zip and unpack it, for example to `D:\Onyx`.
 2. Start `Onyx.exe` and choose the folder of your own copy of the title (version 1.0.2.1).
 3. NVIDIA cards: set the folder of NVIDIA's Streamline SDK (`bin\x64`) for DLSS.
-4. **Title profile** row: **Load...** and choose your `profile.toml` (foxhound v0.8.3 keeps what it knows of the
-   game in a profile outside this repository; without one, DLSS, 1440p and the console's packed textures are off).
-   Neither foxhound nor Onyx ships one.
+4. The **title profile** comes with the release (`profile\`): the launcher installs it by itself when none is
+   loaded (without one, DLSS, 1440p and the console's packed textures are off). **Load...** on the Title profile row
+   still takes another `profile.toml`.
 5. Leave the preset on Auto (or pick one) and press Play. The first start translates the title's shaders
-   (minutes; much longer if no earlier foxhound build has filled the cache on this PC).
+   (minutes; much longer if no earlier foxhound build has filled the cache on this PC), and so does the first start
+   after an update. The screen may stay black for a while when you enter the game: leave it running, it becomes
+   smooth once the shaders are done.
+6. Stutter goes down the more of the map you have seen: each new place brings shaders and pipelines that are made
+   once and kept in the shader cache and pipeline library, so later visits and later sessions are smoother.
 
 Everything else (requirements, keys, switches) is as in foxhound's README below.
 
