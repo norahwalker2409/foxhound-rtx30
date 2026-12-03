@@ -63,7 +63,7 @@ laptop card and 16 GB of RAM are the next to try).
 |---|---|
 | Rendered, busy streets | 13-16 (median frame about 70 ms in the city) |
 | Rendered, quiet places | 26-28 |
-| Shown with DLSS 3x frame generation (MFG Unlocker, the default here) | about 60 |
+| Shown with DLSS 3x frame generation (MFG Unlocker, the default here) | about 60-75 |
 
 Against 1.0 the rendered frame rate is about the same; 1.2 is a picture and stability update (frames over 100 ms:
 about 0.6 a second against 0.4 to 1.4 in 1.0 sessions, not played in the same places).
