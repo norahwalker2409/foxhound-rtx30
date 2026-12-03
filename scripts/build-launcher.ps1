@@ -5,7 +5,9 @@
 #                                             and puts both, a README.txt and the licence into
 #                                             target\onyx-windows-x64 and its .zip
 #   -Unlocker <MFGUnlocker-v1.7.2.zip>        also puts MFG Unlocker (dashdogy, MIT) in as winmm.dll, with its licence
-param([switch]$Package, [string]$Unlocker)
+#   -Profile <folder>                         also puts a title profile (profile.toml and its table files) in as profile\,
+#                                             which the launcher installs by itself when no profile is loaded
+param([switch]$Package, [string]$Unlocker, [string]$Profile)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
@@ -42,6 +44,12 @@ if ($Package) {
         $z = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $Unlocker))
         try { [IO.Compression.ZipFileExtensions]::ExtractToFile($z.GetEntry('MFGUnlocker.dll'), (Join-Path $dir 'winmm.dll'), $true) } finally { $z.Dispose() }
         Copy-Item (Join-Path $repo 'launcher\MFG-Unlocker-LICENSE.txt') $dir
+    }
+    if ($Profile) {
+        if (-not (Test-Path (Join-Path $Profile 'profile.toml'))) { throw "No profile.toml in $Profile." }
+        $pd = Join-Path $dir 'profile'
+        New-Item -ItemType Directory -Force $pd | Out-Null
+        Copy-Item (Join-Path $Profile '*') $pd
     }
     Copy-Item (Join-Path $repo 'LICENSE') $dir
     Copy-Item (Join-Path $repo 'THIRD_PARTY_NOTICES.md') $dir

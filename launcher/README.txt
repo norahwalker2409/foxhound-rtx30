@@ -1,4 +1,4 @@
-Onyx 1.1 (based on foxhound 0.8.3)
+Onyx 1.2 (based on foxhound 0.8.3)
 ==================================
 
 A compatibility layer that runs Xbox Series (GDK) executables on Windows.

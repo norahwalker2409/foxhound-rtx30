@@ -41,8 +41,8 @@ using Microsoft.Win32;
 [assembly: AssemblyDescription("Onyx: settings and start for the foxhound layer, tuned for RTX 30 class cards")]
 [assembly: AssemblyCompany("Onyx, based on readmet3xt-lab/foxhound")]
 [assembly: AssemblyCopyright("GPL-3.0-or-later")]
-[assembly: AssemblyVersion("1.1.0.0")]
-[assembly: AssemblyFileVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.2.0.0")]
+[assembly: AssemblyFileVersion("1.2.0.0")]
 
 namespace Onyx
 {
@@ -1139,7 +1139,7 @@ namespace Onyx
         public static bool ProfileLoaded { get { return ProfileState.StartsWith("loaded "); } }
         public const string NeedsProfile = "needs the title profile";
 
-        public static Dictionary<string, string> Environment_(Store s, Card card)
+        public static Dictionary<string, string> Environment_(Store s, Card card, bool withExtra)
         {
             Dictionary<string, string> env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (string kv in Base) { int eq = kv.IndexOf('='); env[kv.Substring(0, eq)] = kv.Substring(eq + 1); }
@@ -1288,16 +1288,60 @@ namespace Onyx
             }
             env["VICTORY_LOG"] = s.Get("log", "full") == "warn" ? "warn" : "info";
             if (Diag(s)) env["VICTORY_RECORD"] = CaptureDir;
+            if (!withExtra) return env;
             foreach (string raw in s.Get("extra", "").Split('\n'))
             {
-                string line = raw.Trim();
-                int eq = line.IndexOf('=');
-                if (eq <= 0 || line.StartsWith("#")) continue;
-                string name = line.Substring(0, eq).Trim();
-                if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
-                env[name.ToUpperInvariant()] = line.Substring(eq + 1).Trim();
+                string name, value;
+                if (ExtraLine(raw, out name, out value)) env[name] = value;
             }
             return env;
+        }
+
+        public static Dictionary<string, string> Environment_(Store s, Card card) { return Environment_(s, card, true); }
+
+        // One line of Further switches as a switch: NAME=value, VICTORY_ put in front; false for blanks and # notes.
+        static bool ExtraLine(string raw, out string name, out string value)
+        {
+            string line = raw.Trim();
+            int eq = line.IndexOf('=');
+            name = value = null;
+            if (eq <= 0 || line.StartsWith("#")) return false;
+            name = line.Substring(0, eq).Trim();
+            if (!name.StartsWith("VICTORY_", StringComparison.OrdinalIgnoreCase)) name = "VICTORY_" + name;
+            name = name.ToUpperInvariant();
+            value = line.Substring(eq + 1).Trim();
+            return true;
+        }
+
+        // Further switches without the lines that only repeat what the launcher itself sets on this PC (by its card,
+        // processor and the choices above), and without a switch's earlier lines when a later one sets it again (the
+        // later wins anyway). Notes and lines that change something stay as written. Whether anything was taken out
+        // is returned through `removed`.
+        public static string TidyExtra(Store s, Card card, out int removed)
+        {
+            Dictionary<string, string> auto = Environment_(s, card, false);
+            string[] lines = s.Get("extra", "").Split('\n');
+            Dictionary<string, int> last = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string name, value;
+                if (ExtraLine(lines[i], out name, out value)) last[name] = i;
+            }
+            List<string> kept = new List<string>();
+            removed = 0;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string name, value, was;
+                if (ExtraLine(lines[i], out name, out value)
+                    && (last[name] != i || auto.TryGetValue(name, out was) && string.Equals(was, value, StringComparison.OrdinalIgnoreCase)))
+                {
+                    removed++;
+                    continue;
+                }
+                kept.Add(lines[i].TrimEnd('\r'));
+            }
+            while (kept.Count > 0 && kept[kept.Count - 1].Trim().Length == 0) kept.RemoveAt(kept.Count - 1);
+            return string.Join("\n", kept.ToArray());
         }
 
         // The title's executable in a folder (or one folder below it); null: none or several.
@@ -2657,7 +2701,7 @@ namespace Onyx
                     store.Save();
                 }
             }
-            Text = "Onyx 1.1";
+            Text = "Onyx 1.2";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -2671,7 +2715,7 @@ namespace Onyx
             // The top bar.
             Label brand = Theme.Label("ONYX", Theme.Head, Theme.Text);
             brand.Location = new Point(pad + 2, 12);
-            Label version = Theme.Label("1.1", Theme.Brand, Theme.Dim);
+            Label version = Theme.Label("1.2", Theme.Brand, Theme.Dim);
             version.Location = new Point(pad + 96, 22);
             Button keys = Theme.Button("Controls", false);
             keys.Size = new Size(104, 38); keys.Location = new Point(W - pad - 104 - 84 - 156, 10);
@@ -2761,8 +2805,13 @@ namespace Onyx
             extraBox.BackColor = Theme.Panel; extraBox.ForeColor = Theme.Text; extraBox.BorderStyle = BorderStyle.FixedSingle;
             extraBox.Font = Theme.Make(Theme.MonoFamily, 9f, FontStyle.Regular);
             extraBox.Location = new Point(ip, y + 20); extraBox.Size = new Size(mainW - 2 * ip, Math.Max(60, paneH - y - 20 - ip));
+            // Lines that only repeat what Onyx now sets by itself for this card and processor are taken out (after an
+            // update, switches once written here by hand become the launcher's own).
+            int tidied;
+            string tidy = Settings.TidyExtra(store, card, out tidied);
+            if (tidied > 0) { store.Set("extra", tidy); store.Save(); }
             extraBox.Text = store.Get("extra", "").Replace("\n", "\r\n");
-            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (VICTORY_ is put in front). The switches are described in the README and in the code where each is read. They override the lists above."; };
+            extraBox.Enter += delegate { panel.Hint.Text = "One NAME=value a line, for example AMBIENT=0.6 (VICTORY_ is put in front). The switches are described in the README and in the code where each is read. They override the lists above. Onyx sets what suits this card and processor by itself; lines here that only repeat it are taken out when the launcher opens." + (tidied > 0 ? " (" + tidied + " taken out this time.)" : ""); };
             extraBox.Leave += delegate { store.Set("extra", extraBox.Text.Replace("\r", "")); store.Save(); };
             main.Controls.AddRange(new Control[] { setCap, panel, extraLabel, extraBox });
 
@@ -2810,6 +2859,15 @@ namespace Onyx
             System.Threading.ThreadPool.QueueUserWorkItem(delegate
             {
                 string answer = AskVictory("title-profile status \"" + exe + "\"");
+                // The title profile that comes with Onyx (profile\ beside the launcher): installed by itself when none
+                // is loaded, once a session, so that no one has to choose it by hand. One the player chose stays.
+                string bundled = Path.Combine(here, "profile", "profile.toml");
+                if (!answer.StartsWith("loaded ") && !bundledTried && File.Exists(bundled))
+                {
+                    bundledTried = true;
+                    string installed = AskVictory("title-profile install \"" + bundled + "\" \"" + exe + "\"");
+                    if (installed.StartsWith("loaded ")) answer = AskVictory("title-profile status \"" + exe + "\"");
+                }
                 try { BeginInvoke((Action)delegate { ShowProfile(answer); }); }
                 catch (InvalidOperationException) { }
             });
@@ -2817,6 +2875,9 @@ namespace Onyx
 
         // Whether the profile's state is known yet (set by ShowProfile).
         bool profileKnown;
+
+        // Whether the bundled title profile was tried this session (CheckProfile).
+        volatile bool bundledTried;
 
         void ShowProfile(string answer)
         {
